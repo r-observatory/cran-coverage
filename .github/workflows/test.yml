@@ -6,7 +6,15 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
-    container: rocker/r2u:noble
+    # The R and the packages the collect job in update.yml runs: its pinned
+    # image and its PPM snapshot. The rolling image moved to covr 4.1.0, which
+    # counts expressions differently and words install failures differently,
+    # so tests run on it said nothing about production. The first step checks
+    # that the two workflows still name the same image and snapshot.
+    container: rocker/r2u:noble@sha256:816279dd028627eef4c06416a25fb47f8943bab5f505f81510db55d5386667c5
+    env:
+      PACKAGE_SOURCE: ppm
+      PPM_SNAPSHOT: "2026-07-01"
     defaults:
       run:
         shell: bash
@@ -14,44 +22,31 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Install R deps + covr
+      - name: Same image and snapshot as update.yml
         run: |
           set -euo pipefail
-          # r2u can be transiently unreachable; tolerate a stale index. The
-          # rolling image can also carry an rlang built against an older R whose
-          # .so fails to resolve SETLENGTH under the current R, so bring the base
-          # stack current and force-reinstall rlang so its binary matches.
+          for pattern in 'rocker/r2u:noble@sha256:[0-9a-f]+' 'PPM_SNAPSHOT: "[0-9a-z-]+"'; do
+            here=$(grep -oE "$pattern" .github/workflows/test.yml | sort -u)
+            there=$(grep -oE "$pattern" .github/workflows/update.yml | sort -u)
+            if [ "$here" != "$there" ]; then
+              echo "::error::test.yml has '$here' where update.yml has '$there'; move them together"
+              exit 1
+            fi
+          done
+      - name: System tools + R packages from the PPM snapshot
+        run: |
+          set -euo pipefail
           apt-get update -qq || true
-          apt-get -y dist-upgrade || true
-          apt-get install -y --no-install-recommends r-cran-covr r-cran-testthat \
-            r-cran-dbi r-cran-rsqlite r-cran-jsonlite r-cran-callr \
-            pkg-config libcurl4-openssl-dev libssl-dev
-          # pkgdepends is r2u-only; best-effort so a transient r2u outage does
-          # not fail the job (the sysreqs tests skip when it is absent).
-          apt-get install -y --no-install-recommends r-cran-pkgdepends \
-            || echo "r-cran-pkgdepends unavailable; sysreqs tests will skip"
-          # Rebuild any compiled package the rolling image built against a
-          # different R ABI (undefined symbol SETLENGTH) from source against this R.
+          apt-get install -y --no-install-recommends pkg-config libcurl4-openssl-dev libssl-dev
           Rscript -e '
-            compiled <- Filter(function(p) {
-              d <- system.file("libs", package = p)
-              nzchar(d) && length(list.files(d, pattern = "[.]so$")) > 0L
-            }, rownames(installed.packages()))
-            broken <- Filter(function(p) !isTRUE(tryCatch({loadNamespace(p); TRUE},
-                             error = function(e) FALSE)), compiled)
-            if (length(broken)) {
-              # C++ header packages (cpp11, Rcpp, ...) do not fail to load -- they
-              # are header-only, or their .so loads fine -- but their installed
-              # headers can still reference a removed R symbol (SETLENGTH), which
-              # breaks the source rebuild of everything that LinkingTo them.
-              # Refresh those headers first so the dependents can compile.
-              hdr <- intersect(c("cpp11", "Rcpp", "RcppEigen", "RcppArmadillo"),
-                               rownames(installed.packages()))
-              message("rebuilding ABI-mismatched packages from source: ",
-                      paste(unique(c(hdr, broken)), collapse = " "))
-              if (length(hdr)) install.packages(hdr, repos = "https://cloud.r-project.org", type = "source")
-              install.packages(broken, repos = "https://cloud.r-project.org", type = "source")
-            } else message("compiled stack OK")
-          ' || true
+            source("scripts/config.R"); source("scripts/coverage.R")
+            cat("PPM:", use_ppm_source(), "| R", as.character(getRversion()), "\n")
+            need <- c("covr", "testthat", "DBI", "RSQLite", "jsonlite", "callr", "pkgdepends")
+            install.packages(need)
+            ok <- vapply(need, requireNamespace, logical(1), quietly = TRUE)
+            print(ok)
+            if (!all(ok)) { cat("FAIL: a package did not install or load\n"); quit(status = 1) }
+            cat("covr", as.character(packageVersion("covr")), "\n")
+          '
       - name: Run unit tests
         run: Rscript tests/testthat.R
