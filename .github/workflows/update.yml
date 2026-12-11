@@ -31,6 +31,11 @@ env:
   # snapshot instead of the rolling r2u apt repo, so binaries are always built
   # against the pinned R and never drift out of ABI with it. Bump the date
   # deliberately (in step with the pinned image digest below) to move forward.
+  # test.yml runs on the same pair and fails when the two disagree. A snapshot
+  # that brings covr 4 changes the expression counts: covr 4 counts an if's
+  # condition and each branch apart (test-coverage-extract.R's fixture goes
+  # from 2 expressions to 5), so expression coverage is not comparable across
+  # that bump. Line coverage is unchanged.
   PACKAGE_SOURCE: ppm
   PPM_SNAPSHOT: "2026-07-01"
 jobs:

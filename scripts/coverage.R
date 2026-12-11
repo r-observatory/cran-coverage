@@ -209,11 +209,12 @@ function_coverage <- function(cov) {
 }
 
 #' Whether a covr error message is a build/install failure (persistent, the
-#' target would not compile/install) rather than a covr-internal error. covr's
-#' install failure raises the literal "Package installation did not succeed.",
-#' which is bucketed as build_fail so the honest breakdown is accurate.
+#' target would not compile/install) rather than a covr-internal error. covr 3
+#' raises the literal "Package installation did not succeed."; covr 4 raises
+#' "Can't install <pkg>." followed by R CMD INSTALL's output. Both are bucketed
+#' as build_fail so the honest breakdown is accurate.
 .is_build_failure <- function(msg) {
-  grepl("compilation failed|non-zero exit|installation did not succeed",
+  grepl("compilation failed|non-zero exit|installation did not succeed|^can.t install ",
         msg, ignore.case = TRUE)
 }
 
