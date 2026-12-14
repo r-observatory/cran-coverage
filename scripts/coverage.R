@@ -539,9 +539,10 @@ install_sysreqs <- function(pkgdir) {
   if (identical(failure$status, "covr_error")) return(failure)
 
   s   <- summarise_coverage(cov)
-  # A test process that was killed saves no coverage. When that leaves no line
-  # run, 0% is not what the tests cover, so the run has no figure.
-  if (!is.null(failure) && lost_trace && isTRUE(s$line_pct == 0)) return(failure)
+  # A test process that was killed saves no coverage. When that leaves no R line
+  # run, the figure is not what the tests cover, so the run has none. It need not
+  # be 0%: installing the package loads it, and that can run compiled lines.
+  if (!is.null(failure) && lost_trace && isTRUE(s$lines_covered == 0)) return(failure)
   fcv <- .tag_pv(file_coverage(cov), package, version)
   fnv <- .tag_pv(function_coverage(cov), package, version)
   raw <- serialize(cov, connection = NULL)

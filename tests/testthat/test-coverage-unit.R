@@ -107,6 +107,13 @@ test_that("a test process that is killed leaves no figure, not a false 0%", {
   expect_null(r$file); expect_null(r$func); expect_null(r$raw)
 })
 
+test_that("nor does one whose package ran compiled code when it was installed", {
+  res <- run_unit_dir("covkill", "1.0", make_killed_pkg(compiled = TRUE))
+  expect_identical(res$summary$covr_status, "test_error")
+  expect_true(is.na(res$summary$line_pct))
+  expect_null(res$raw)
+})
+
 test_that("a condition's error call still names the package's own function", {
   # covr can record the branches taken (covr.branch_coverage), and then evaluates
   # each condition inside covr:::branch(), so an error raised there names that as

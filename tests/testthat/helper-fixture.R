@@ -108,13 +108,20 @@ child_rows <- function(path, package, version) {
 
 #' A package whose only test runs its code, then is killed before R exits, so
 #' covr never gets the coverage.
-make_killed_pkg <- function() {
+make_killed_pkg <- function(compiled = FALSE) {
   d <- tempfile("covkill_"); dir.create(file.path(d, "R"), recursive = TRUE)
   dir.create(file.path(d, "tests"))
   writeLines(c("Package: covkill", "Version: 1.0", "Title: t", "Description: t.",
                "License: MIT"), file.path(d, "DESCRIPTION"))
   writeLines("export(add)", file.path(d, "NAMESPACE"))
   writeLines("add <- function(a, b) a + b", file.path(d, "R", "f.R"))
+  if (compiled) {     # installing it loads it, which runs the C line below
+    dir.create(file.path(d, "src"))
+    writeLines("useDynLib(covkill)", file.path(d, "NAMESPACE"))
+    cat("export(add)\n", file = file.path(d, "NAMESPACE"), append = TRUE)
+    writeLines(c("#include <R_ext/Rdynload.h>", "void R_init_covkill(DllInfo *dll) {",
+                 "  R_useDynamicSymbols(dll, TRUE);", "}"), file.path(d, "src", "init.c"))
+  }
   writeLines("library(covkill); add(1, 2); tools::pskill(Sys.getpid(), 9L)",
              file.path(d, "tests", "run.R"))
   d
