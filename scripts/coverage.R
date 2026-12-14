@@ -462,12 +462,18 @@ install_sysreqs <- function(pkgdir) {
   }, error = function(e) NULL)
 }
 
+#' Text from a package's own output, with any byte that is not valid UTF-8 as its
+#' code, such as <e9>: nchar() and substr() stop at one, and the run would lose
+#' its coverage over the wording of its failure.
+.valid_text <- function(x) iconv(x, "UTF-8", "UTF-8", sub = "byte")
+
 #' Why a test file failed, from covr 4's condition: the file's name and the last
 #' lines of its output. covr's own message opens with the file's full temporary
 #' path, which would fill most of the 300 characters kept.
 .failure_reason <- function(w, max_chars = 300L) {
   reason <- sprintf("Failure in `%s`", basename(w$file))
-  out <- w$output[nzchar(trimws(w$output))]
+  out <- .valid_text(w$output)
+  out <- out[nzchar(trimws(out))]
   if (length(out) == 0L) return(substr(reason, 1L, max_chars))
   room <- max_chars - nchar(reason) - 1L
   size <- rev(cumsum(rev(nchar(out) + 1L))) - 1L     # of the lines from each to the last
@@ -489,7 +495,7 @@ install_sysreqs <- function(pkgdir) {
   failed <- Filter(function(w) !is.null(w$file), warnings)
   if (length(failed) == 0L) {
     return(list(status = "covr_error",
-                fail_reason = substr(conditionMessage(warnings[[1L]]), 1L, 300L)))
+                fail_reason = substr(.valid_text(conditionMessage(warnings[[1L]])), 1L, 300L)))
   }
   # covr looks for files whose name ends in "fail", so a package whose own name
   # does gives a second match besides the test's .Rout.fail.
@@ -610,7 +616,7 @@ install_sysreqs <- function(pkgdir) {
       }
     ),
     error = function(e) structure(
-      list(msg = conditionMessage(e), is_test_failure = inherits(e, "covr_error")),
+      list(msg = .valid_text(conditionMessage(e)), is_test_failure = inherits(e, "covr_error")),
       class = "cov_err")
   )
 

@@ -63,6 +63,15 @@ test_that("a failing suite keeps its coverage and says which test failed", {
   expect_lte(nchar(res$summary$fail_reason), 300L)
 })
 
+test_that("a byte that is not valid UTF-8 in a test's output is kept as its code", {
+  # rcmdcheck 1.4.0 prints one, and nchar() stops at it.
+  w <- list(file = "/tmp/x/testthat.Rout.fail", output = c("caf\xe9 failed", "Execution halted"))
+  expect_identical(.failure_reason(w),
+                   "Failure in `testthat.Rout.fail`\ncaf<e9> failed\nExecution halted")
+  unreadable <- simpleWarning("bad trace caf\xe9")
+  expect_identical(.covr_failure(list(unreadable))$fail_reason, "bad trace caf<e9>")
+})
+
 test_that(".failure_reason keeps whole lines from the end, within the limit", {
   w <- list(file = "/tmp/covr_lib_1/pkg/pkg-tests/testthat.Rout.fail",
             output = c(strrep("x", 400), "second", "last"))
