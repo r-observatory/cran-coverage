@@ -1,0 +1,66 @@
+name: Measure every package with covr 4
+# Builds a covr 4 copy of the coverage of every current CRAN release, beside the
+# live figures that update.yml keeps measuring with covr 3. The copy lives on
+# the internal-covr4 release and nothing reads it until update.yml switches to
+# it, so the site never mixes the two. This workflow is deleted at that switch.
+#
+# Start it by hand. While work is left, each run starts the next, so it depends
+# neither on GitHub's late schedule nor on the origin's scheduler. To stop it,
+# disable the workflow (gh workflow disable recompute.yml): the run in progress
+# finishes and cannot start another.
+on:
+  workflow_dispatch:
+    inputs:
+      time_budget_seconds:
+        description: "Stop starting new shards after this many seconds."
+        default: "18000"
+concurrency:
+  # Apart from update.yml's group: the two write different releases.
+  group: cran-coverage-recompute
+  cancel-in-progress: false
+permissions:
+  contents: write
+  # To start the next run.
+  actions: write
+jobs:
+  collect:
+    # The image is rocker/r2u:noble with R 4.6.2, and the snapshot has covr
+    # 4.1.0. test.yml tests on the same pair.
+    uses: ./.github/workflows/collect.yml
+    with:
+      image: rocker/r2u:noble@sha256:cba79a1ae43bc489581624a88d70944e33038b7997c6d58776fc41073c275360
+      snapshot: "2026-12-12"
+      internal_tag: internal-covr4
+      # Holds no covr 4 rows, so a leg without a shard database starts from
+      # nothing (see subset_partition).
+      public_tag: current
+      indexes: "[0, 1, 2, 3, 4, 5, 6, 7]"
+      time_budget_seconds: ${{ inputs.time_budget_seconds }}
+
+  next:
+    needs: collect
+    # A leg that failed still leaves the others' work to carry on from.
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      BUDGET: ${{ inputs.time_budget_seconds }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Start the next run if work is left
+        run: |
+          set -uo pipefail
+          mkdir -p reports
+          gh run download "$GITHUB_RUN_ID" --pattern 'leg-report-*' --dir reports || echo "no leg report could be downloaded"
+          if ! word=$(bash scripts/next_run.sh reports 8); then
+            echo "::error::no leg measured anything (${word:-no answer}), so no further run was started"
+            exit 1
+          fi
+          echo "$word" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$word" = go ]; then
+            gh workflow run recompute.yml --ref main -f time_budget_seconds="$BUDGET"
+          fi
