@@ -18,20 +18,14 @@ concurrency:
 permissions:
   contents: write
 env:
-  # Matrix width for parallel collection. Start narrow; widening later is safe
-  # (runners with no shard asset self-seed their slice from the canonical DB).
-  # Keep this in sync with the collect job's matrix.index list.
-  SHARD_COUNT: "4"
   # The public release consumers read: canonical database + summary only.
   PUBLIC_TAG: current
   # A hidden prerelease holding the pipeline's internal state (per-runner shard
   # databases and raw covr objects), so the public release stays clean.
   INTERNAL_TAG: internal
-  # Install R package dependencies from a dated Posit PPM Ubuntu-noble binary
-  # snapshot instead of the rolling r2u apt repo, so binaries are always built
-  # against the pinned R and never drift out of ABI with it. Bump the date
-  # deliberately (in step with the pinned image digest below) to move forward.
-  # test.yml runs on the same pair and fails when the two disagree. A snapshot
+  # The merge job's packages come from the snapshot the collect legs use. Bump
+  # the date deliberately, in step with the pinned image digest, in both places.
+  # test.yml runs on the same pair and fails when they disagree. A snapshot
   # that brings covr 4 changes the expression counts: covr 4 counts an if's
   # condition and each branch apart (test-coverage-extract.R's fixture goes
   # from 2 expressions to 5), so expression coverage is not comparable across
@@ -136,249 +130,18 @@ jobs:
 
   collect:
     needs: bootstrap
-    runs-on: ubuntu-latest
-    container:
-      # Pinned by digest so the base R stays fixed (paired with the PPM snapshot
-      # date above); this is what removes the rolling-image ABI drift. Bump the
-      # digest and PPM_SNAPSHOT together. This digest is rocker/r2u:noble = R 4.6.1.
+    # The image and the snapshot move together, here and in the merge job below.
+    # This image is rocker/r2u:noble with R 4.6.1. Changing the number of legs
+    # re-splits the package names; a leg with no shard database of its own
+    # resumes from the canonical one.
+    uses: ./.github/workflows/collect.yml
+    with:
       image: rocker/r2u:noble@sha256:816279dd028627eef4c06416a25fb47f8943bab5f505f81510db55d5386667c5
-      # Coarse container memory cap: a runaway untrusted test suite is killed
-      # rather than taking down the runner. Per-unit hangs are bounded
-      # separately by the covr subprocess timeout (PER_UNIT_TIMEOUT_S).
-      options: --memory=14g
-    timeout-minutes: 350
-    strategy:
-      fail-fast: false
-      matrix:
-        index: [0, 1, 2, 3]
-    env:
-      GH_REPO: ${{ github.repository }}
-      SHARD_INDEX: ${{ matrix.index }}
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - name: System tools + R toolchain from PPM
-        run: |
-          set -euo pipefail
-          echo "runner: $(nproc) cores, $(free -h 2>/dev/null | awk '/^Mem/{print $2}') RAM"
-          R --version | head -1
-          apt-get update -qq || true
-          # System tools + the build toolchain covr needs to recompile the target
-          # from source. R packages come from the pinned PPM snapshot (below),
-          # not apt, so their binaries are built against this exact R -- no
-          # rolling-image ABI drift, so no source-rebuild heal is needed.
-          apt-get install -y --no-install-recommends git curl gh jq \
-            pkg-config libcurl4-openssl-dev libssl-dev libxml2-dev
-          # covr toolchain from the pinned PPM snapshot. The covr subprocess
-          # installs each target's dependencies from the same snapshot
-          # (PACKAGE_SOURCE=ppm), and install_sysreqs pre-seeds the whole
-          # dependency tree's system libraries via apt (PPM binaries, unlike r2u,
-          # do not carry them).
-          Rscript -e '
-            source("scripts/config.R"); source("scripts/coverage.R")
-            cat("PPM:", use_ppm_source(), "| R", as.character(getRversion()), "\n")
-            install.packages(c("covr","testthat","DBI","RSQLite","callr",
-                               "jsonlite","pkgdepends"))
-            need <- c("covr","testthat","DBI","RSQLite","callr","jsonlite","pkgdepends")
-            ok <- vapply(need, requireNamespace, logical(1), quietly = TRUE)
-            print(ok)
-            if (!all(ok)) { cat("FAIL: a toolchain package did not install/load\n"); quit(status = 1) }
-          '
-      - name: Download this runner's prior state
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          mkdir -p out out/raw
-          SHARD_ASSET="cran-coverage-shard-${SHARD_INDEX}.db"
-          PRIOR_ROWS=0
-          # Read asset lists into variables first: with -e, a transient
-          # `gh release view` failure aborts the step (the run just retries next
-          # tick) instead of being misread as "no prior state" and restarting.
-          INT_JSON=$(gh release view "$INTERNAL_TAG" --json assets)
-          ASSETS_INT=$(printf '%s\n' "$INT_JSON" | jq -r '.assets[].name')
-          ASSETS_PUB=$(gh release view "$PUBLIC_TAG" --json assets -q '.assets[].name')
-          # Resume state (shard database) lives on the internal prerelease.
-          if echo "$ASSETS_INT" | grep -qx "$SHARD_ASSET"; then
-            gh release download "$INTERNAL_TAG" --pattern "$SHARD_ASSET" --dir out
-            mv "out/$SHARD_ASSET" out/cran-coverage.db
-            PRIOR_ROWS=$(Rscript -e 'source("scripts/export.R"); cat(summary_row_count("out/cran-coverage.db"))')
-            if [ "$PRIOR_ROWS" -eq 0 ]; then
-              # The published shard is fine (only the merge writes it, guarded),
-              # so an empty read here is a transient bad download. Discard it and
-              # re-seed from the canonical below rather than failing the job; that
-              # sets PRIOR_ROWS from banked coverage, so publish still cannot
-              # clobber the good shard with a smaller one.
-              echo "prior shard DB downloaded empty/unreadable; re-seeding this partition from the canonical"
-              rm -f out/cran-coverage.db
-            fi
-          fi
-          # Cutover / self-heal: no usable shard DB, but the canonical exists.
-          # Seed this runner from just its partition of the canonical so it
-          # resumes instead of recomputing coverage we already have.
-          if [ "$PRIOR_ROWS" -eq 0 ] && echo "$ASSETS_PUB" | grep -qx cran-coverage.db; then
-            gh release download "$PUBLIC_TAG" --pattern cran-coverage.db --dir canon
-            PRIOR_ROWS=$(Rscript -e '
-              for (s in c("config.R","export.R","update.R")) source(file.path("scripts", s))
-              cat(subset_partition("canon/cran-coverage.db", "out/cran-coverage.db",
-                                   as.integer(Sys.getenv("SHARD_INDEX")),
-                                   as.integer(Sys.getenv("SHARD_COUNT"))))')
-            echo "seeded shard ${SHARD_INDEX} from the canonical DB: ${PRIOR_ROWS} rows"
-          fi
-          echo "$PRIOR_ROWS" > out/.prior_rows
-          # Raw covr bundles: extract only those fetched whole and record the rest,
-          # so the upload after the loop leaves them alone (no record, no upload).
-          mkdir -p out/rawbundles
-          printf '%s\n' "$INT_JSON" > out/rawbundles/internal-assets.json
-          Rscript -e '
-            source("scripts/export.R")
-            pfx <- paste0("covr-raw-s", Sys.getenv("SHARD_INDEX"), "-")
-            st <- fetch_prior_bundles(
-              shard_bundle_sizes("out/rawbundles/internal-assets.json", pfx),
-              "out/rawbundles", gh_release_downloader(Sys.getenv("INTERNAL_TAG")))
-            saveRDS(st, "out/rawbundles/prior-state.rds")
-            cat(sprintf("prior raw bundles: %d on the release, %d fetched intact, %d unavailable\n",
-                        length(st[["expected"]]), length(st[["members"]]),
-                        length(st[["unavailable"]])))
-          ' || echo "::warning::raw bundle fetch failed for shard ${SHARD_INDEX}; no raw bundle will be uploaded this run"
-      - name: Run shards until the budget
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -uo pipefail
-          BUDGET="${{ inputs.time_budget_seconds || '18000' }}"
-          SHARD_ASSET="cran-coverage-shard-${SHARD_INDEX}.db"
-          PRIOR_ROWS=$(cat out/.prior_rows 2>/dev/null || echo 0)
-          echo "partition ${SHARD_INDEX}/${SHARD_COUNT} | budget ${BUDGET}s | starting from ${PRIOR_ROWS} banked rows"
-          # Publish this runner's shard DB to the INTERNAL prerelease after every
-          # shard (including a failed one), so partial per-package progress is
-          # never lost. Only this runner ever writes cran-coverage-shard-<i>.db,
-          # so there is no cross-runner clobber; the merge job folds the shard
-          # databases into the public canonical cran-coverage.db. The row-count
-          # guard refuses to publish a DB smaller than the one we started from,
-          # so a corrupted or truncated local DB can never overwrite banked
-          # coverage. The raw covr tarballs are NOT uploaded here: they are large
-          # and unchanged between iterations, and re-tarring plus re-uploading
-          # ~27 partition assets every loop drained the per-repo API budget
-          # (1,000 REST calls/hour) in minutes. They are bundled and uploaded
-          # once, after the loop, by the block below.
-          publish_db() {
-            if [ -f out/cran-coverage.db ]; then
-              NEW_ROWS=$(Rscript -e 'source("scripts/export.R"); cat(summary_row_count("out/cran-coverage.db"))' 2>/dev/null || echo 0)
-              if [ "$NEW_ROWS" -gt 0 ] && [ "$NEW_ROWS" -ge "$PRIOR_ROWS" ]; then
-                # gh treats file#name as a display LABEL, not the asset filename,
-                # so copy to the target name before upload.
-                cp -f out/cran-coverage.db "out/${SHARD_ASSET}"
-                gh release upload "$INTERNAL_TAG" "out/${SHARD_ASSET}" --clobber || true
-              else
-                echo "refusing to publish shard DB: new rows ($NEW_ROWS) < prior rows ($PRIOR_ROWS); keeping the released shard"
-              fi
-            fi
-          }
-          fails=0
-          # No-progress circuit breaker. `remaining` (never-done + under-cap
-          # retryable units in this partition) must fall as shards complete. If
-          # it does not decrease for NOPROGRESS_LIMIT consecutive shards, the
-          # selection is stuck re-running the same units instead of advancing;
-          # stop and let the next scheduled run resume rather than burning the
-          # whole budget (and API) spinning. A generous limit so a legitimately
-          # slow drain never trips it -- it only catches a genuine stall.
-          NOPROGRESS_LIMIT=8
-          noprogress=0
-          prev_remain=""
-          while :; do
-            echo "=== shard ${SHARD_INDEX} (elapsed ${SECONDS}s) ==="
-            if Rscript scripts/update.R out/; then
-              fails=0
-              publish_db
-              REMAIN=$(jq -r '.remaining' out/manifest.json 2>/dev/null || echo 1)
-              case "$REMAIN" in ''|*[!0-9]*) REMAIN=1 ;; esac
-              if [ "$REMAIN" -eq 0 ]; then break; fi
-              if [ -n "$prev_remain" ] && [ "$REMAIN" -ge "$prev_remain" ]; then
-                noprogress=$((noprogress + 1))
-                if [ "$noprogress" -ge "$NOPROGRESS_LIMIT" ]; then
-                  echo "remaining stuck at ${REMAIN} for ${noprogress} shards; stopping this run, banked coverage is safe and the next scheduled run resumes"
-                  break
-                fi
-              else
-                noprogress=0
-              fi
-              prev_remain="$REMAIN"
-            else
-              # A shard runner can die when installing a package's dependencies via
-              # apt/bspm replaces a loaded shared object (rlang.so and the like) mid
-              # run. That is an intermittent environment hiccup, not a logic error.
-              # Publish the partial progress, then retry once in a fresh process, which
-              # loads the now-consistent library. If it keeps failing, stop this run
-              # cleanly and let the next scheduled run resume from a fresh container.
-              fails=$((fails + 1))
-              echo "shard runner exited non-zero (attempt ${fails}); publishing partial progress and retrying in a fresh process"
-              publish_db
-              if [ "$fails" -ge 2 ]; then
-                echo "repeated shard failure; stopping this run, banked coverage is safe and the next scheduled run starts fresh"
-                break
-              fi
-            fi
-            if [ "$SECONDS" -ge "$BUDGET" ]; then break; fi
-          done
-          # This leg's queued re-measures (data/requeue/requeue.tsv), for the run summary.
-          if [ -n "${GITHUB_STEP_SUMMARY:-}" ] && [ -f out/manifest.json ]; then
-            jq -r --arg s "$SHARD_INDEX" '.requeue // empty | "Shard \($s) queued re-measures: \(.queued) queued at the start of the run, \(.measured) measured, \(.failed) failed, \(.left) left (\(.capped) at the failure cap)."' \
-              out/manifest.json >> "$GITHUB_STEP_SUMMARY" || true
-          fi
-          # Bundle and upload raw covr objects once, after the loop (API budget).
-          # An unchanged bundle is skipped. One whose prior copy was not fetched
-          # whole, or that would drop objects, is held back; that or a failed
-          # upload fails the leg last.
-          rm -f out/bundle/upload.txt out/bundle/held.txt
-          Rscript -e '
-            for (s in c("config.R", "export.R", "update.R")) source(file.path("scripts", s))
-            idx <- Sys.getenv("SHARD_INDEX")
-            plan <- prepare_raw_upload("out/rawbundles/prior-state.rds", "out/raw", "out/bundle",
-                                       paste0("covr-raw-s", idx, "-"), as.integer(idx),
-                                       as.integer(Sys.getenv("SHARD_COUNT")),
-                                       gh_release_downloader(Sys.getenv("INTERNAL_TAG")))
-            up <- plan[["upload"]]; held <- plan[["held"]]; nm <- plan[["name"]]
-            for (i in which(held)) cat(sprintf("::warning::holding back %s: %s\n", nm[i], plan[["reason"]][i]))
-            cat(sprintf("raw bundles: %d to upload, %d unchanged, %d held back\n",
-                        sum(up), sum(!up & !held), sum(held)))
-            writeLines(nm[held], "out/bundle/held.txt")
-            writeLines(nm[up], "out/bundle/upload.txt")
-          ' || echo "::warning::raw bundle planning failed for shard ${SHARD_INDEX}; no raw bundle uploaded this run"
-          raw_failed=0
-          mkdir -p out/unsent
-          if [ -f out/bundle/upload.txt ]; then
-            # Read the list on fd 3 so gh cannot consume it from stdin.
-            while IFS= read -r name <&3; do
-              [ -n "$name" ] || continue
-              # gh deletes the old asset before uploading, so a failed upload can
-              # leave the release without it. The bundle waits in out/unsent until
-              # it is up; a failed leg keeps what is left there as an artifact.
-              mv "out/bundle/$name" "out/unsent/$name"
-              for attempt in 1 2 3; do
-                if gh release upload "$INTERNAL_TAG" "out/unsent/$name" --clobber; then rm -f "out/unsent/$name"; break; fi
-                if [ "$attempt" -eq 3 ]; then echo "::warning::upload of ${name} failed; the bundle is kept as a workflow artifact"; raw_failed=1; else sleep $((attempt * 30)); fi
-              done
-            done 3< out/bundle/upload.txt
-          else
-            raw_failed=1
-          fi
-          if [ "$raw_failed" -ne 0 ] || [ -s out/bundle/held.txt ]; then
-            echo "raw covr bundles were held back or failed to upload for shard ${SHARD_INDEX}; the shard DB is already published" >&2
-            exit 1
-          fi
-      - name: Keep raw bundles whose upload did not finish
-        if: failure() || cancelled()
-        uses: actions/upload-artifact@v7
-        with:
-          name: covr-raw-unsent-s${{ matrix.index }}-attempt-${{ github.run_attempt }}
-          path: out/unsent/
-          if-no-files-found: ignore
-          retention-days: 90
+      snapshot: "2026-07-01"
+      internal_tag: internal
+      public_tag: current
+      indexes: "[0, 1, 2, 3]"
+      time_budget_seconds: ${{ inputs.time_budget_seconds || '18000' }}
 
   # Fold the per-runner shard databases (from the internal prerelease) into the
   # canonical cran-coverage.db that consumers read on the public release, and
