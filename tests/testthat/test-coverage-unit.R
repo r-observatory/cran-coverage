@@ -51,3 +51,50 @@ test_that("run_unit_dir classifies a hanging test suite as timeout, killed near 
   # (broken) fix lacked and could not have passed.
   expect_lt(elapsed, timeout_s + 20)
 })
+
+test_that("a failing suite keeps its coverage and says which test failed", {
+  skip_if(covr_major() < 4L)
+  res <- run_unit_dir("covfail", "1.0", make_failing_pkg())
+  expect_identical(res$summary$covr_status, "test_error")
+  expect_equal(res$summary$line_pct, 100)
+  expect_true(is.raw(res$raw))
+  expect_match(res$summary$fail_reason, "Expected `add(1, 2)` to equal 999", fixed = TRUE)
+  expect_false(grepl("covr_lib_", res$summary$fail_reason))
+  expect_lte(nchar(res$summary$fail_reason), 300L)
+})
+
+test_that(".failure_reason keeps whole lines from the end, within the limit", {
+  w <- list(file = "/tmp/covr_lib_1/pkg/pkg-tests/testthat.Rout.fail",
+            output = c(strrep("x", 400), "second", "last"))
+  expect_identical(.failure_reason(w), "Failure in `testthat.Rout.fail`\nsecond\nlast")
+  long <- list(file = "a.Rout.fail", output = strrep("y", 400))
+  expect_identical(nchar(.failure_reason(long)), 300L)          # one long line is cut
+  expect_match(.failure_reason(long), "y$")
+  none <- list(file = "a.Rout.fail", output = character(0))
+  expect_identical(.failure_reason(none), "Failure in `a.Rout.fail`")
+})
+
+test_that("covr 4's warnings are sorted into failing tests and covr's own trouble", {
+  warn <- function(file, msg = "m") structure(
+    list(message = msg, call = NULL, file = file, output = "last line"),
+    class = c("covr_warning", "warning", "condition"))
+  expect_null(.covr_failure(list()))
+  # covr looks for files ending in "fail", so a package named covfail has a
+  # second match that is no test's output.
+  got <- .covr_failure(list(warn("/lib/covfail/R/covfail"), warn("/lib/covfail-tests/testthat.Rout.fail")))
+  expect_identical(got, list(status = "test_error",
+                             fail_reason = "Failure in `testthat.Rout.fail`\nlast line"))
+  # A trace file covr could not read: nothing says a test failed, and the
+  # coverage is incomplete, so it is covr's error and is tried again.
+  got <- .covr_failure(list(warn(NULL, "Can't read coverage trace file 'x'.")))
+  expect_identical(got, list(status = "covr_error",
+                             fail_reason = "Can't read coverage trace file 'x'."))
+})
+
+test_that("a test process that is killed leaves no figure, not a false 0%", {
+  skip_if_not_installed("covr"); skip_if_not_installed("callr")
+  r <- run_unit_dir("covkill", "1.0", make_killed_pkg())
+  expect_equal(r$summary$covr_status, "test_error")
+  expect_true(is.null(r$summary$line_pct) || is.na(r$summary$line_pct))
+  expect_null(r$file); expect_null(r$func); expect_null(r$raw)
+})

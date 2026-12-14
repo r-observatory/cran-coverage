@@ -64,3 +64,58 @@ make_hanging_pkg <- function() {
              file.path(d, "tests", "testthat", "test-add.R"))
   d
 }
+
+#' A package with two functions on one line, only one of them tested. covr 4
+#' tallies a line once for each function on it but counts it once in its own
+#' percentages, so the line counts must too.
+make_shared_line_pkg <- function() {
+  d <- tempfile("covshare_"); dir.create(file.path(d, "R"), recursive = TRUE)
+  dir.create(file.path(d, "tests", "testthat"), recursive = TRUE)
+  writeLines(c("Package: covshare","Version: 1.0","Title: t","Description: t.",
+               "License: MIT","Suggests: testthat"), file.path(d, "DESCRIPTION"))
+  writeLines(c("export(add)", "export(two)"), file.path(d, "NAMESPACE"))
+  writeLines("add <- function(a, b) a + b; two <- function(x) x + 1",
+             file.path(d, "R", "f.R"))
+  writeLines("library(testthat); library(covshare); test_check(\"covshare\")",
+             file.path(d, "tests", "testthat.R"))
+  writeLines("test_that(\"add\", { expect_equal(add(1,2), 3) })",
+             file.path(d, "tests", "testthat", "test-add.R"))
+  d
+}
+
+#' A coverage database of package versions and the covr that measured each. The
+#' first one gets a file row and a function row for each of `files`.
+cov_db <- function(package, version, covr, status = "ok", files = character(0)) {
+  p <- tempfile(fileext = ".db"); con <- open_db(p); on.exit(DBI::dbDisconnect(con))
+  rows <- if (length(files)) {
+    data.frame(package = package[1], version = version[1], file = files,
+               lines_total = 2, lines_covered = 1, coverage_pct = 50)
+  }
+  upsert_coverage(con,
+    data.frame(package = package, version = version, covr_status = status,
+               covr_version = covr, stringsAsFactors = FALSE),
+    rows, if (length(files)) cbind(rows, label = "f"))
+  p
+}
+
+#' File and function rows a database holds for one package version.
+child_rows <- function(path, package, version) {
+  con <- open_db(path); on.exit(DBI::dbDisconnect(con))
+  vapply(c("coverage_file", "coverage_function"), function(t) as.integer(DBI::dbGetQuery(con,
+    sprintf("SELECT COUNT(*) n FROM %s WHERE package=? AND version=?", t),
+    params = list(package, version))$n), 1L, USE.NAMES = FALSE)
+}
+
+#' A package whose only test runs its code, then is killed before R exits, so
+#' covr never gets the coverage.
+make_killed_pkg <- function() {
+  d <- tempfile("covkill_"); dir.create(file.path(d, "R"), recursive = TRUE)
+  dir.create(file.path(d, "tests"))
+  writeLines(c("Package: covkill", "Version: 1.0", "Title: t", "Description: t.",
+               "License: MIT"), file.path(d, "DESCRIPTION"))
+  writeLines("export(add)", file.path(d, "NAMESPACE"))
+  writeLines("add <- function(a, b) a + b", file.path(d, "R", "f.R"))
+  writeLines("library(covkill); add(1, 2); tools::pskill(Sys.getpid(), 9L)",
+             file.path(d, "tests", "run.R"))
+  d
+}

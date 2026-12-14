@@ -13,7 +13,8 @@ test_that("summary/file/function extraction on a known fixture", {
   expect_true(s$lines_total >= 2)
   expect_equal(s$lines_total, 2)
   expect_equal(s$lines_covered, 1)
-  expect_equal(s$expr_total, 2)
+  # covr 4 counts an if's condition and each of its branches apart.
+  expect_equal(s$expr_total, if (covr_major() >= 4L) 5 else 2)
   expect_equal(s$expr_covered, 1)
   expect_true(is.na(s$compiled_line_pct))
 
@@ -41,4 +42,24 @@ test_that(".tag_pv adds package/version columns and survives a 0-row table", {
   gz <- .tag_pv(z, "pkg", "1.0")
   expect_equal(nrow(gz), 0L)
   expect_equal(names(gz), c("package", "version", names(nz)))
+})
+
+test_that("line counts agree with covr's own percentage when functions share a line", {
+  cov <- covr::package_coverage(make_shared_line_pkg(), quiet = TRUE)
+  s <- summarise_coverage(cov)
+  expect_equal(s$line_pct, round(100 * s$lines_covered / s$lines_total, 4))
+  expect_equal(sum(file_coverage(cov)$lines_total), s$lines_total)
+  if (covr_major() >= 4L) expect_equal(c(s$lines_total, s$lines_covered), c(1, 0))
+  expect_equal(nrow(function_coverage(cov)), 2L)
+})
+
+test_that("a package with no traceable lines has no percentage", {
+  pkg <- make_fixture_pkg()
+  writeLines("x <- 1", file.path(pkg, "R", "f.R"))
+  writeLines("export(x)", file.path(pkg, "NAMESPACE"))
+  writeLines("test_that(\"x\", { expect_equal(x, 1) })",
+             file.path(pkg, "tests", "testthat", "test-add.R"))
+  res <- run_unit_dir("covfix", "1.0", pkg)
+  expect_identical(res$summary$covr_status, "ok")
+  expect_true(is.na(res$summary$line_pct))
 })

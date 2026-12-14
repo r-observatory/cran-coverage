@@ -87,6 +87,15 @@ use_ppm_source <- function(snapshot = PPM_SNAPSHOT) {
   tl[!.is_compiled_file(tl$filename), , drop = FALSE]
 }
 
+#' A per-line tally with each physical line once. covr 4's tally has a row for
+#' every function on a line, while its own percentages count the line once, with
+#' the smallest count of its functions. covr 3 counts the rows as they are, so
+#' its tally is returned unchanged and line_pct matches the counts under both.
+.physical_lines <- function(tl) {
+  if (covr_major() < 4L || nrow(tl) == 0L) return(tl)
+  stats::aggregate(value ~ filename + line, tl, min)
+}
+
 #' One-row summary. True line counts (from a per-line tally), true expression
 #' counts (from the traced-expression data frame), line/expression
 #' percentages, and the compiled split.
@@ -96,10 +105,10 @@ summarise_coverage <- function(cov) {
   cc <- df[df$is_compiled, , drop = FALSE]
   pct <- function(x) if (nrow(x) == 0L) NA_real_ else round(100 * mean(x$covered), 4)
 
-  tl <- .r_line_tally(cov)
+  tl <- .physical_lines(.r_line_tally(cov))
   lines_covered <- sum(tl$value > 0)
 
-  data.frame(
+  out <- data.frame(
     line_pct               = tryCatch(round(covr::percent_coverage(cov, by = "line"), 4),
                                       error = function(e) pct(df)),
     expr_pct               = tryCatch(round(covr::percent_coverage(cov, by = "expression"), 4),
@@ -115,13 +124,28 @@ summarise_coverage <- function(cov) {
     compiled_lines_covered = sum(cc$covered),
     stringsAsFactors = FALSE
   )
+  if (covr_major() >= 4L) out <- cbind(out, branch_counts(cov))
+  out
+}
+
+#' Branches of if and switch() in the R code, and how many the tests took: one
+#' row, NA throughout when covr.branch_coverage was off and the branches were
+#' not recorded. covr 4 only.
+branch_counts <- function(cov) {
+  if (!isTRUE(getOption("covr.branch_coverage"))) {
+    return(data.frame(branch_pct = NA_real_, branches_total = NA_integer_,
+                      branches_covered = NA_integer_))
+  }
+  taken <- covr::tally_coverage(cov, by = "branch")$value > 0
+  data.frame(branch_pct = if (length(taken)) round(100 * mean(taken), 4) else NA_real_,
+             branches_total = length(taken), branches_covered = sum(taken))
 }
 
 #' Per-file coverage. True physical line counts (see .r_line_tally): a line
 #' with any covered expression on it counts as covered once, not once per
 #' traced expression that falls on that line.
 file_coverage <- function(cov) {
-  tl <- .r_line_tally(cov)
+  tl <- .physical_lines(.r_line_tally(cov))
   if (nrow(tl) == 0L) {
     return(data.frame(file = character(), lines_covered = integer(),
                       lines_total = integer(), coverage_pct = numeric(),
@@ -139,8 +163,9 @@ file_coverage <- function(cov) {
 
 #' Per-function coverage. Joined on (file, label) using the `functions`
 #' column from the same per-line tally (see .r_line_tally), so line counts
-#' here agree with file_coverage and summarise_coverage. covr labels S4
-#' methods by signature and R6/RC methods by bare name; we keep the label
+#' here agree with file_coverage and summarise_coverage, except that a line two
+#' functions share counts for both. covr 3 labels S4 methods by signature and
+#' covr 4 by generic and signature; R6/RC methods go by bare name. We keep the label
 #' verbatim and also carry the file so downstream reconciliation with the
 #' analyzer is possible, and we never assume a 1:1 name match.
 function_coverage <- function(cov) {
@@ -426,6 +451,42 @@ install_sysreqs <- function(pkgdir) {
   }, error = function(e) NULL)
 }
 
+#' Why a test file failed, from covr 4's condition: the file's name and the last
+#' lines of its output. covr's own message opens with the file's full temporary
+#' path, which would fill most of the 300 characters kept.
+.failure_reason <- function(w, max_chars = 300L) {
+  reason <- sprintf("Failure in `%s`", basename(w$file))
+  out <- w$output[nzchar(trimws(w$output))]
+  if (length(out) == 0L) return(substr(reason, 1L, max_chars))
+  room <- max_chars - nchar(reason) - 1L
+  size <- rev(cumsum(rev(nchar(out) + 1L))) - 1L     # of the lines from each to the last
+  fits <- which(size <= room)
+  tail <- if (length(fits)) paste(out[fits[1L]:length(out)], collapse = "\n") else {
+    last <- out[length(out)]
+    substring(last, nchar(last) - room + 1L)
+  }
+  paste(reason, tail, sep = "\n")
+}
+
+#' What covr 4's covr_warning conditions (package_coverage(allow_failures =
+#' TRUE)) say about a run: list(status, fail_reason), or NULL when there are
+#' none. One that names a test's output file is a failing test. One that names
+#' none is a trace covr could not read, so the coverage is incomplete and the
+#' run is covr's error, to be tried again.
+.covr_failure <- function(warnings) {
+  if (length(warnings) == 0L) return(NULL)
+  failed <- Filter(function(w) !is.null(w$file), warnings)
+  if (length(failed) == 0L) {
+    return(list(status = "covr_error",
+                fail_reason = substr(conditionMessage(warnings[[1L]]), 1L, 300L)))
+  }
+  # covr looks for files whose name ends in "fail", so a package whose own name
+  # does gives a second match besides the test's .Rout.fail.
+  is_output <- vapply(failed, function(w) grepl("[.]fail$", w$file), logical(1))
+  w <- if (any(is_output)) failed[[which(is_output)[1L]]] else failed[[1L]]
+  list(status = "test_error", fail_reason = .failure_reason(w))
+}
+
 #' Defensive secondary signal: if some covr/testthat combination ever reports
 #' a failed test file as a warning rather than an error (not observed in the
 #' r2u environment this pipeline targets, but cheap to guard against), treat
@@ -506,13 +567,34 @@ install_sysreqs <- function(pkgdir) {
     try(covr:::clean_parse_data(), silent = TRUE)
   }, add = TRUE)
 
+  # covr 4 returns the coverage of a failing suite itself and reports each
+  # failure as a covr_warning (see .covr_failure). covr 3 throws instead, and
+  # the coverage is rebuilt from its trace files.
+  covr4 <- covr_major() >= 4L
+  if (covr4) options(covr.branch_coverage = BRANCH_COVERAGE)
+  measure <- function() {
+    if (covr4) {
+      covr::package_coverage(pkgdir, type = "tests", quiet = TRUE, clean = TRUE,
+                             install_path = install_path, allow_failures = TRUE)
+    } else {
+      covr::package_coverage(pkgdir, type = "tests", quiet = TRUE,
+                             clean = FALSE, install_path = install_path)
+    }
+  }
   test_warnings <- character(0)
+  covr_warnings <- list()
+  lost_trace <- FALSE
   cov <- tryCatch(
     withCallingHandlers(
-      covr::package_coverage(pkgdir, type = "tests", quiet = TRUE,
-                             clean = FALSE, install_path = install_path),
+      measure(),
       warning = function(w) {
-        test_warnings <<- c(test_warnings, conditionMessage(w))
+        if (inherits(w, "covr_warning")) {
+          covr_warnings[[length(covr_warnings) + 1L]] <<- w
+        } else if (inherits(w, "covr_unsaved_trace")) {
+          lost_trace <<- TRUE
+        } else {
+          test_warnings <<- c(test_warnings, conditionMessage(w))
+        }
         invokeRestart("muffleWarning")
       }
     ),
@@ -536,12 +618,22 @@ install_sysreqs <- function(pkgdir) {
     return(list(status = "covr_error", fail_reason = substr(cov$msg, 1, 300)))
   }
 
+  failure <- .covr_failure(covr_warnings)
+  if (identical(failure$status, "covr_error")) return(failure)
+
   s   <- summarise_coverage(cov)
+  # A test process that was killed saves no coverage. When that leaves no line
+  # run, 0% is not what the tests cover, so the run has no figure, as under
+  # covr 3, which finds no trace file to rebuild one from.
+  if (!is.null(failure) && lost_trace && isTRUE(s$line_pct == 0)) return(failure)
   fcv <- .tag_pv(file_coverage(cov), package, version)
   fnv <- .tag_pv(function_coverage(cov), package, version)
   raw <- serialize(cov, connection = NULL)
 
-  if (.warn_is_test_failure(test_warnings)) {
+  if (!is.null(failure)) {
+    return(c(failure, list(summary = s, file = fcv, func = fnv, raw = raw)))
+  }
+  if (!covr4 && .warn_is_test_failure(test_warnings)) {
     bad <- test_warnings[grepl("test.*fail|fail.*test|FAIL\\s+[1-9]",
                                test_warnings, ignore.case = TRUE)]
     return(list(status = "test_error", fail_reason = substr(bad[1], 1, 300),
