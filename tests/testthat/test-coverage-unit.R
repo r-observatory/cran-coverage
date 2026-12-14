@@ -90,3 +90,11 @@ test_that("covr 4's warnings are sorted into failing tests and covr's own troubl
   expect_identical(got, list(status = "covr_error",
                              fail_reason = "Can't read coverage trace file 'x'."))
 })
+
+test_that("a test process that is killed leaves no figure, not a false 0%", {
+  skip_if_not_installed("covr"); skip_if_not_installed("callr")
+  r <- run_unit_dir("covkill", "1.0", make_killed_pkg())
+  expect_equal(r$summary$covr_status, "test_error")
+  expect_true(is.null(r$summary$line_pct) || is.na(r$summary$line_pct))
+  expect_null(r$file); expect_null(r$func); expect_null(r$raw)
+})

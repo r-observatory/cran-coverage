@@ -105,3 +105,17 @@ child_rows <- function(path, package, version) {
     sprintf("SELECT COUNT(*) n FROM %s WHERE package=? AND version=?", t),
     params = list(package, version))$n), 1L, USE.NAMES = FALSE)
 }
+
+#' A package whose only test runs its code, then is killed before R exits, so
+#' covr never gets the coverage.
+make_killed_pkg <- function() {
+  d <- tempfile("covkill_"); dir.create(file.path(d, "R"), recursive = TRUE)
+  dir.create(file.path(d, "tests"))
+  writeLines(c("Package: covkill", "Version: 1.0", "Title: t", "Description: t.",
+               "License: MIT"), file.path(d, "DESCRIPTION"))
+  writeLines("export(add)", file.path(d, "NAMESPACE"))
+  writeLines("add <- function(a, b) a + b", file.path(d, "R", "f.R"))
+  writeLines("library(covkill); add(1, 2); tools::pskill(Sys.getpid(), 9L)",
+             file.path(d, "tests", "run.R"))
+  d
+}

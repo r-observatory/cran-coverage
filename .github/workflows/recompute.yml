@@ -12,8 +12,11 @@ on:
   workflow_dispatch:
     inputs:
       time_budget_seconds:
+        # Less than update.yml's: here every shard is full of packages with
+        # tests, and one with a few that time out can run for over an hour. A
+        # leg killed at its 350 minute limit loses the run's raw covr objects.
         description: "Stop starting new shards after this many seconds."
-        default: "18000"
+        default: "16200"
 concurrency:
   # Apart from update.yml's group: the two write different releases.
   group: cran-coverage-recompute

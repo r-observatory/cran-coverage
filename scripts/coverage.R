@@ -583,12 +583,15 @@ install_sysreqs <- function(pkgdir) {
   }
   test_warnings <- character(0)
   covr_warnings <- list()
+  lost_trace <- FALSE
   cov <- tryCatch(
     withCallingHandlers(
       measure(),
       warning = function(w) {
         if (inherits(w, "covr_warning")) {
           covr_warnings[[length(covr_warnings) + 1L]] <<- w
+        } else if (inherits(w, "covr_unsaved_trace")) {
+          lost_trace <<- TRUE
         } else {
           test_warnings <<- c(test_warnings, conditionMessage(w))
         }
@@ -619,6 +622,10 @@ install_sysreqs <- function(pkgdir) {
   if (identical(failure$status, "covr_error")) return(failure)
 
   s   <- summarise_coverage(cov)
+  # A test process that was killed saves no coverage. When that leaves no line
+  # run, 0% is not what the tests cover, so the run has no figure, as under
+  # covr 3, which finds no trace file to rebuild one from.
+  if (!is.null(failure) && lost_trace && isTRUE(s$line_pct == 0)) return(failure)
   fcv <- .tag_pv(file_coverage(cov), package, version)
   fnv <- .tag_pv(function_coverage(cov), package, version)
   raw <- serialize(cov, connection = NULL)

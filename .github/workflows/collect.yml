@@ -98,41 +98,35 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
+          source scripts/leg_release.sh
           mkdir -p out out/raw
-          SHARD_ASSET="cran-coverage-shard-${SHARD_INDEX}.db"
-          PRIOR_ROWS=0
-          # Read asset lists into variables first: with -e, a transient
-          # `gh release view` failure aborts the step (the run just retries next
-          # tick) instead of being misread as "no prior state" and restarting.
-          INT_JSON=$(gh release view "$INTERNAL_TAG" --json assets)
-          ASSETS_INT=$(printf '%s\n' "$INT_JSON" | jq -r '.assets[].name')
-          ASSETS_PUB=$(gh release view "$PUBLIC_TAG" --json assets -q '.assets[].name')
+          # Ask for the asset list before anything else: with -e, a release that
+          # cannot be listed ends the leg instead of being misread as "no prior
+          # state" and starting over.
+          INT_JSON=$(with_retries 6 60 gh release view "$INTERNAL_TAG" --json assets)
           # Resume state (shard database) lives on the internal prerelease.
-          if echo "$ASSETS_INT" | grep -qx "$SHARD_ASSET"; then
-            gh release download "$INTERNAL_TAG" --pattern "$SHARD_ASSET" --dir out
-            mv "out/$SHARD_ASSET" out/cran-coverage.db
-            PRIOR_ROWS=$(Rscript -e 'source("scripts/export.R"); cat(summary_row_count("out/cran-coverage.db"))')
-            if [ "$PRIOR_ROWS" -eq 0 ]; then
-              # The published shard is fine (only the merge writes it, guarded),
-              # so an empty read here is a transient bad download. Discard it and
-              # re-seed from the canonical below rather than failing the job; that
-              # sets PRIOR_ROWS from banked coverage, so publish still cannot
-              # clobber the good shard with a smaller one.
-              echo "prior shard DB downloaded empty/unreadable; re-seeding this partition from the canonical"
-              rm -f out/cran-coverage.db
+          PRIOR_ROWS=$(fetch_shard_db "$INT_JSON")
+          # Cutover / self-heal: no usable shard DB. Seed this runner from just
+          # its partition of the canonical so it resumes instead of recomputing
+          # coverage we already have, and so PRIOR_ROWS still keeps a smaller
+          # database from replacing a good shard that only failed to download.
+          if [ "$PRIOR_ROWS" -eq 0 ]; then
+            ASSETS_PUB=$(with_retries 6 60 gh release view "$PUBLIC_TAG" --json assets -q '.assets[].name')
+            if grep -qx cran-coverage.db <<<"$ASSETS_PUB"; then
+              with_retries 3 30 gh release download "$PUBLIC_TAG" --pattern cran-coverage.db --dir canon --clobber
+              PRIOR_ROWS=$(Rscript -e '
+                for (s in c("config.R","export.R","update.R")) source(file.path("scripts", s))
+                cat(subset_partition("canon/cran-coverage.db", "out/cran-coverage.db",
+                                     as.integer(Sys.getenv("SHARD_INDEX")),
+                                     as.integer(Sys.getenv("SHARD_COUNT"))))')
+              echo "seeded shard ${SHARD_INDEX} from the canonical DB: ${PRIOR_ROWS} rows"
             fi
           fi
-          # Cutover / self-heal: no usable shard DB, but the canonical exists.
-          # Seed this runner from just its partition of the canonical so it
-          # resumes instead of recomputing coverage we already have.
-          if [ "$PRIOR_ROWS" -eq 0 ] && echo "$ASSETS_PUB" | grep -qx cran-coverage.db; then
-            gh release download "$PUBLIC_TAG" --pattern cran-coverage.db --dir canon
-            PRIOR_ROWS=$(Rscript -e '
-              for (s in c("config.R","export.R","update.R")) source(file.path("scripts", s))
-              cat(subset_partition("canon/cran-coverage.db", "out/cran-coverage.db",
-                                   as.integer(Sys.getenv("SHARD_INDEX")),
-                                   as.integer(Sys.getenv("SHARD_COUNT"))))')
-            echo "seeded shard ${SHARD_INDEX} from the canonical DB: ${PRIOR_ROWS} rows"
+          # The covr 4 copy has no canonical to seed from. Measuring from nothing
+          # would replace its shard database with a nearly empty one.
+          if [ "$PRIOR_ROWS" -eq 0 ] && has_prior_work "$INT_JSON"; then
+            echo "::error::'${INTERNAL_TAG}' holds work of shard ${SHARD_INDEX} but no usable ${SHARD_ASSET}, so nothing was measured. If it is missing, put it back from the artifacts of the run that could not upload it."
+            exit 1
           fi
           echo "$PRIOR_ROWS" > out/.prior_rows
           # Raw covr bundles: extract only those fetched whole and record the rest,
@@ -155,50 +149,17 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -uo pipefail
+          source scripts/leg_release.sh
           BUDGET="${{ inputs.time_budget_seconds }}"
-          SHARD_ASSET="cran-coverage-shard-${SHARD_INDEX}.db"
           PRIOR_ROWS=$(cat out/.prior_rows 2>/dev/null || echo 0)
           echo "partition ${SHARD_INDEX}/${SHARD_COUNT} | budget ${BUDGET}s | starting from ${PRIOR_ROWS} banked rows"
-          # Publish this runner's shard DB to the INTERNAL prerelease every
-          # PUBLISH_EVERY seconds, and whatever the time after a failed shard and
-          # at the end ("publish_db now"), so at most that much progress can be
-          # lost. Each upload is three API calls, and shards of packages without
-          # tests take seconds. Only this runner ever writes cran-coverage-shard-<i>.db,
-          # so there is no cross-runner clobber; the merge job folds the shard
-          # databases into the public canonical cran-coverage.db. The row-count
-          # guard refuses to publish a DB smaller than the one we started from,
-          # so a corrupted or truncated local DB can never overwrite banked
-          # coverage. The raw covr tarballs are NOT uploaded here: they are large
-          # and unchanged between iterations, and re-tarring plus re-uploading
-          # ~27 partition assets every loop drained the per-repo API budget
-          # (1,000 REST calls/hour) in minutes. They are bundled and uploaded
-          # once, after the loop, by the block below.
-          PUBLISH_EVERY=600
-          published_at=0
-          db_failed=0
-          publish_db() {
-            if [ "${1:-}" != now ] && [ $((SECONDS - published_at)) -lt "$PUBLISH_EVERY" ]; then return 0; fi
-            published_at=$SECONDS
-            if [ -f out/cran-coverage.db ]; then
-              NEW_ROWS=$(Rscript -e 'source("scripts/export.R"); cat(summary_row_count("out/cran-coverage.db"))' 2>/dev/null || echo 0)
-              if [ "$NEW_ROWS" -gt 0 ] && [ "$NEW_ROWS" -ge "$PRIOR_ROWS" ]; then
-                # gh treats file#name as a display LABEL, not the asset filename,
-                # so copy to the target name before upload.
-                cp -f out/cran-coverage.db "out/${SHARD_ASSET}"
-                # gh deletes the old asset before it uploads the new one, so a
-                # failed upload leaves the release without this shard database
-                # until the next one succeeds. At the end there is no next one,
-                # so the database is kept as an artifact and the leg fails.
-                db_failed=1
-                for attempt in 1 2 3; do
-                  if gh release upload "$INTERNAL_TAG" "out/${SHARD_ASSET}" --clobber; then db_failed=0; break; fi
-                  if [ "$attempt" -lt 3 ]; then sleep $((attempt * 30)); fi
-                done
-              else
-                echo "refusing to publish shard DB: new rows ($NEW_ROWS) < prior rows ($PRIOR_ROWS); keeping the released shard"
-              fi
-            fi
-          }
+          # publish_db uploads the shard database as the loop goes; the merge job
+          # folds the shard databases into the public canonical cran-coverage.db.
+          # The raw covr tarballs are NOT uploaded by it: they are large and
+          # unchanged between iterations, and re-tarring plus re-uploading ~27
+          # partition assets every loop drained the per-repo API budget (1,000
+          # REST calls/hour) in minutes. They are bundled and uploaded once,
+          # after the loop, by the block below.
           fails=0
           processed=0
           REMAIN=""
@@ -291,23 +252,12 @@ jobs:
             while IFS= read -r name; do
               [ -n "$name" ] && mv "out/bundle/$name" "out/unsent/$name"
             done < out/bundle/upload.txt
-            # One command for all of them: gh looks the release up once for each
-            # command, and every leg uploads at about the same time. gh deletes
-            # an old asset before uploading its replacement, so a failed upload
-            # can leave the release without it. The bundles wait in out/unsent
-            # until all are up; a failed leg keeps them as an artifact.
-            shopt -s nullglob
-            unsent=(out/unsent/*.tar.gz)
-            for attempt in 1 2 3; do
-              [ "${#unsent[@]}" -gt 0 ] || break
-              if gh release upload "$INTERNAL_TAG" "${unsent[@]}" --clobber; then rm -f "${unsent[@]}"; break; fi
-              if [ "$attempt" -eq 3 ]; then
-                echo "::warning::upload of ${#unsent[@]} raw bundle(s) failed; they are kept as a workflow artifact"
-                raw_failed=1
-              else
-                sleep $((attempt * 120))
-              fi
-            done
+            # The bundles wait in out/unsent until they are up; a failed leg
+            # keeps what is left there as an artifact.
+            if ! upload_bundles out/unsent; then
+              echo "::warning::some raw bundles could not be uploaded; they are kept as a workflow artifact"
+              raw_failed=1
+            fi
           else
             raw_failed=1
           fi
