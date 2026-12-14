@@ -108,7 +108,7 @@ summarise_coverage <- function(cov) {
   tl <- .physical_lines(.r_line_tally(cov))
   lines_covered <- sum(tl$value > 0)
 
-  data.frame(
+  out <- data.frame(
     line_pct               = tryCatch(round(covr::percent_coverage(cov, by = "line"), 4),
                                       error = function(e) pct(df)),
     expr_pct               = tryCatch(round(covr::percent_coverage(cov, by = "expression"), 4),
@@ -124,6 +124,21 @@ summarise_coverage <- function(cov) {
     compiled_lines_covered = sum(cc$covered),
     stringsAsFactors = FALSE
   )
+  if (covr_major() >= 4L) out <- cbind(out, branch_counts(cov))
+  out
+}
+
+#' Branches of if and switch() in the R code, and how many the tests took: one
+#' row, NA throughout when covr.branch_coverage was off and the branches were
+#' not recorded. covr 4 only.
+branch_counts <- function(cov) {
+  if (!isTRUE(getOption("covr.branch_coverage"))) {
+    return(data.frame(branch_pct = NA_real_, branches_total = NA_integer_,
+                      branches_covered = NA_integer_))
+  }
+  taken <- covr::tally_coverage(cov, by = "branch")$value > 0
+  data.frame(branch_pct = if (length(taken)) round(100 * mean(taken), 4) else NA_real_,
+             branches_total = length(taken), branches_covered = sum(taken))
 }
 
 #' Per-file coverage. True physical line counts (see .r_line_tally): a line
@@ -556,6 +571,7 @@ install_sysreqs <- function(pkgdir) {
   # failure as a covr_warning (see .covr_failure). covr 3 throws instead, and
   # the coverage is rebuilt from its trace files.
   covr4 <- covr_major() >= 4L
+  if (covr4) options(covr.branch_coverage = BRANCH_COVERAGE)
   measure <- function() {
     if (covr4) {
       covr::package_coverage(pkgdir, type = "tests", quiet = TRUE, clean = TRUE,

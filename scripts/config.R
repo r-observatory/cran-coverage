@@ -50,6 +50,11 @@ PACKAGE_SOURCE    <- Sys.getenv("PACKAGE_SOURCE", "r2u")
 # Dated PPM snapshot ("YYYY-MM-DD" or "latest"); only used when PACKAGE_SOURCE=ppm.
 PPM_SNAPSHOT      <- Sys.getenv("PPM_SNAPSHOT", "latest")
 
+# Record which branches of each if and switch() the tests took, under covr 4.
+# Only on the tests pass: it slows the instrumented code. Set the variable to
+# "false" to turn it off; scripts/branch_check.R does, to compare the two.
+BRANCH_COVERAGE   <- !identical(tolower(Sys.getenv("BRANCH_COVERAGE", "true")), "false")
+
 #' Major version of covr, for the places covr 3 and covr 4 differ. Rows written
 #' before covr_version was recorded everywhere are covr 3's.
 #'
