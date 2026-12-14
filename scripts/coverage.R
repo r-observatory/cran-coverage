@@ -124,18 +124,15 @@ summarise_coverage <- function(cov) {
     compiled_lines_covered = sum(cc$covered),
     stringsAsFactors = FALSE
   )
-  if (covr_major() >= 4L) out <- cbind(out, branch_counts(cov))
+  if (covr_major() >= 4L && isTRUE(getOption("covr.branch_coverage"))) {
+    out <- cbind(out, branch_counts(cov))
+  }
   out
 }
 
 #' Branches of if and switch() in the R code, and how many the tests took: one
-#' row, NA throughout when covr.branch_coverage was off and the branches were
-#' not recorded. covr 4 only.
+#' row. Only for coverage measured by covr 4 with covr.branch_coverage on.
 branch_counts <- function(cov) {
-  if (!isTRUE(getOption("covr.branch_coverage"))) {
-    return(data.frame(branch_pct = NA_real_, branches_total = NA_integer_,
-                      branches_covered = NA_integer_))
-  }
   taken <- covr::tally_coverage(cov, by = "branch")$value > 0
   data.frame(branch_pct = if (length(taken)) round(100 * mean(taken), 4) else NA_real_,
              branches_total = length(taken), branches_covered = sum(taken))

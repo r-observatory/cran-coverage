@@ -3,6 +3,7 @@
 
 test_that("branches are counted, and no branches means no percentage", {
   skip_if(covr_major() < 4L)
+  withr::local_envvar(BRANCH_COVERAGE = "true")
   pkg <- make_fixture_pkg()
   writeLines("test_that(\"u\", { expect_equal(untested(1), \"pos\") })",
              file.path(pkg, "tests", "testthat", "test-add.R"))
@@ -13,17 +14,23 @@ test_that("branches are counted, and no branches means no percentage", {
   expect_true(is.na(f$branch_pct))
 })
 
-test_that("covr 3 rows gain no branch columns", {
-  skip_if(covr_major() >= 4L)
-  s <- run_unit_dir("covfix", "1.0", make_fixture_pkg())$summary
-  expect_false(any(grepl("branch", names(s))))
+test_that("a condition's error call still names the package's own function", {
+  # With branches recorded covr evaluates each condition inside covr:::branch(),
+  # so an error raised there names that as its caller. rlang 1.3.0's tests fail.
+  pkg <- make_fixture_pkg()
+  cat("check <- function(x) stop(simpleError('bad', sys.call(-1)))",
+      "outer <- function(x) if (check(x)) 1 else 2", "",
+      file = file.path(pkg, "R", "check.R"), sep = "\n")
+  writeLines(c("test_that(\"call\", {",
+               "  e <- tryCatch(covfix:::outer(1), error = identity)",
+               "  expect_identical(conditionCall(e)[[1]], quote(covfix:::outer))",
+               "})"), file.path(pkg, "tests", "testthat", "test-call.R"))
+  expect_identical(run_unit_dir("covfix", "1.0", pkg)$summary$covr_status, "ok")
 })
 
-test_that("turning the option off leaves the columns empty rather than zero", {
-  skip_if(covr_major() < 4L)
-  withr::local_envvar(BRANCH_COVERAGE = "false")
+test_that("no branch columns are written unless branches are recorded", {
   s <- run_unit_dir("covfix", "1.0", make_fixture_pkg())$summary
-  expect_true(is.na(s$branches_total) && is.na(s$branches_covered) && is.na(s$branch_pct))
+  expect_false(any(grepl("branch", names(s))))
 })
 
 test_that("branch_verdict blames the option only when two runs without it agree", {

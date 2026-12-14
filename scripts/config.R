@@ -51,9 +51,11 @@ PACKAGE_SOURCE    <- Sys.getenv("PACKAGE_SOURCE", "r2u")
 PPM_SNAPSHOT      <- Sys.getenv("PPM_SNAPSHOT", "latest")
 
 # Record which branches of each if and switch() the tests took, under covr 4.
-# Only on the tests pass: it slows the instrumented code. Set the variable to
-# "false" to turn it off; scripts/branch_check.R does, to compare the two.
-BRANCH_COVERAGE   <- !identical(tolower(Sys.getenv("BRANCH_COVERAGE", "true")), "false")
+# Off, because it can fail a suite that passes: covr evaluates each condition
+# inside covr:::branch(), so an error raised there names that as its caller,
+# and two of rlang 1.3.0's tests check the name. scripts/branch_check.R turns
+# it on, to compare the two.
+BRANCH_COVERAGE   <- identical(tolower(Sys.getenv("BRANCH_COVERAGE", "false")), "true")
 
 #' Major version of covr, for the places covr 3 and covr 4 differ. Rows written
 #' before covr_version was recorded everywhere are covr 3's.
