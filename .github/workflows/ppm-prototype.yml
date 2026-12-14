@@ -37,16 +37,13 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Runner info + system libraries for the probe set
+      - name: Runner info + system tools
         run: |
           set -euo pipefail
           echo "runner: $(nproc) cores, $(free -h 2>/dev/null | awk '/^Mem/{print $2}') RAM"
           R --version | head -1
-          apt-get update -qq || true
-          # System libraries a couple of the probe packages need to build under
-          # covr; kept on apt exactly like the production sysreqs path.
-          apt-get install -y --no-install-recommends \
-            gh pkg-config libcurl4-openssl-dev libssl-dev libxml2-dev libicu-dev || true
+          # The same tools the measuring runs on, so this checks what they do.
+          scripts/runner_tools.sh
       - name: Install the covr toolchain from PPM (binaries, matched to this R)
         run: |
           set -euo pipefail
@@ -85,8 +82,10 @@ jobs:
             cat("PACKAGE_SOURCE =", PACKAGE_SOURCE, "| PPM_SNAPSHOT =", PPM_SNAPSHOT, "\n\n")
             # A mix that stresses PPM dependency resolution: dependency-heavy
             # tidyverse pieces (incl. the cpp11/vctrs stack that broke under
-            # r2u) and a compiled package.
-            probe <- c("glue","cli","scales","stringr","tibble","data.table")
+            # r2u), a compiled package, one that needs Bioconductor to install
+            # (valr) and one whose tests do (fuzzyjoin).
+            probe <- c("glue","cli","scales","stringr","tibble","data.table",
+                       "valr","fuzzyjoin")
             db <- available.packages(repos = "https://cloud.r-project.org")
             cat(sprintf("%-12s %-11s %-8s %-8s %s\n","package","status","line","tests","secs"))
             for (p in probe) {

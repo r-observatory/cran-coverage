@@ -70,13 +70,7 @@ jobs:
           set -euo pipefail
           echo "runner: $(nproc) cores, $(free -h 2>/dev/null | awk '/^Mem/{print $2}') RAM"
           R --version | head -1
-          apt-get update -qq || true
-          # System tools + the build toolchain covr needs to recompile the target
-          # from source. R packages come from the pinned PPM snapshot (below),
-          # not apt, so their binaries are built against this exact R -- no
-          # rolling-image ABI drift, so no source-rebuild heal is needed.
-          apt-get install -y --no-install-recommends git curl gh jq \
-            pkg-config libcurl4-openssl-dev libssl-dev libxml2-dev
+          scripts/runner_tools.sh
           # covr toolchain from the pinned PPM snapshot. The covr subprocess
           # installs each target's dependencies from the same snapshot
           # (PACKAGE_SOURCE=ppm), and install_sysreqs pre-seeds the whole

@@ -45,19 +45,30 @@ coverage_fingerprint <- function(seed = COVERAGE_SEED) {
   )
 }
 
-#' Point install.packages at a dated Posit PPM Ubuntu-noble binary snapshot so
-#' dependency binaries are built against the running R and cannot drift out of
-#' ABI with it. The HTTPUserAgent header is what makes PPM serve binaries (for
-#' this exact R) rather than source; bspm is turned off so it cannot divert the
-#' install back to the rolling apt repo. Returns the repo URL.
 #' URL of the dated Posit PPM Ubuntu-noble repository for a snapshot.
 ppm_url <- function(snapshot = PPM_SNAPSHOT)
   sprintf("https://packagemanager.posit.co/cran/__linux__/noble/%s", snapshot)
 
+#' Every repository dependencies come from at a snapshot: CRAN, and the
+#' Bioconductor release of that day. Its annotation and experiment packages are
+#' there because its software packages need some of them.
+ppm_repos <- function(snapshot = PPM_SNAPSHOT) {
+  bioc <- sprintf(
+    "https://packagemanager.posit.co/bioconductor/__linux__/noble/%s/packages/%s/%s",
+    snapshot, bioc_version(snapshot), c("bioc", "data/annotation", "data/experiment"))
+  c(PPM = ppm_url(snapshot),
+    stats::setNames(bioc, c("BioCsoft", "BioCann", "BioCexp")))
+}
+
+#' Point install.packages at a dated Posit PPM Ubuntu-noble binary snapshot so
+#' dependency binaries are built against the running R and cannot drift out of
+#' ABI with it. The HTTPUserAgent header is what makes PPM serve binaries (for
+#' this exact R) rather than source; bspm is turned off so it cannot divert the
+#' install back to the rolling apt repo. Returns the URL of the CRAN one.
 use_ppm_source <- function(snapshot = PPM_SNAPSHOT) {
   url <- ppm_url(snapshot)
   options(
-    repos = c(PPM = url),
+    repos = ppm_repos(snapshot),
     HTTPUserAgent = sprintf(
       "R/%s R (%s)", getRversion(),
       paste(getRversion(), R.version$platform, R.version$arch, R.version$os))
@@ -124,18 +135,15 @@ summarise_coverage <- function(cov) {
     compiled_lines_covered = sum(cc$covered),
     stringsAsFactors = FALSE
   )
-  if (covr_major() >= 4L) out <- cbind(out, branch_counts(cov))
+  if (covr_major() >= 4L && isTRUE(getOption("covr.branch_coverage"))) {
+    out <- cbind(out, branch_counts(cov))
+  }
   out
 }
 
 #' Branches of if and switch() in the R code, and how many the tests took: one
-#' row, NA throughout when covr.branch_coverage was off and the branches were
-#' not recorded. covr 4 only.
+#' row. Only for coverage measured by covr 4 with covr.branch_coverage on.
 branch_counts <- function(cov) {
-  if (!isTRUE(getOption("covr.branch_coverage"))) {
-    return(data.frame(branch_pct = NA_real_, branches_total = NA_integer_,
-                      branches_covered = NA_integer_))
-  }
   taken <- covr::tally_coverage(cov, by = "branch")$value > 0
   data.frame(branch_pct = if (length(taken)) round(100 * mean(taken), 4) else NA_real_,
              branches_total = length(taken), branches_covered = sum(taken))
@@ -316,17 +324,20 @@ function_coverage <- function(cov) {
 # package. install_sysreqs runs in the parent process, so this persists across a
 # shard's packages.
 .PPM_DB <- new.env(parent = emptyenv())
-.ppm_db <- function() {
+.ppm_db <- function(repos = ppm_repos()) {
   if (is.null(.PPM_DB$db))
     .PPM_DB$db <- tryCatch(
-      available.packages(repos = ppm_url(), fields = "SystemRequirements"),
+      available.packages(repos = repos, fields = "SystemRequirements"),
       error = function(e) NULL)
   .PPM_DB$db
 }
 
-#' Recursive hard-dependency names (Depends/Imports/LinkingTo) of the target,
-#' expanded over an available.packages() `db`. Base and absent packages fall out
-#' naturally (they are not in the db); R is dropped.
+#' Every package the target's tests can load: its Depends, Imports, LinkingTo
+#' and Suggests, with the recursive hard dependencies of each, expanded over an
+#' available.packages() `db`. The Suggests matter because the tests use them:
+#' left out, a test passes only when an earlier package on the same runner
+#' happened to install the system library it needs. Base and absent packages
+#' fall out naturally (they are not in the db); R is dropped.
 .dep_tree <- function(pkgdir, db) {
   desc <- tryCatch(read.dcf(file.path(pkgdir, "DESCRIPTION")),
                    error = function(e) NULL)
@@ -338,7 +349,7 @@ function_coverage <- function(cov) {
     x[nzchar(x) & x != "R"]
   }
   direct <- unique(c(parse_deps(fld("Depends")), parse_deps(fld("Imports")),
-                     parse_deps(fld("LinkingTo"))))
+                     parse_deps(fld("LinkingTo")), parse_deps(fld("Suggests"))))
   rec <- tryCatch(
     unlist(tools::package_dependencies(direct, db, recursive = TRUE,
              which = c("Depends", "Imports", "LinkingTo")), use.names = FALSE),
@@ -346,8 +357,8 @@ function_coverage <- function(cov) {
   setdiff(unique(c(direct, rec)), "R")
 }
 
-#' Resolve apt packages for the target's SystemRequirements AND every package in
-#' its recursive dependency tree (each dep's SystemRequirements read from `db`).
+#' Resolve apt packages for the target's SystemRequirements and for those of every
+#' package its tests can load (see .dep_tree), which are read from `db`.
 #' The PPM path: PPM binaries do not auto-install their system libraries, so the
 #' whole tree must be pre-seeded, not just the target.
 .resolve_tree_sysreqs_apt <- function(pkgdir, db, platform = SYSREQS_PLATFORM) {
@@ -451,12 +462,18 @@ install_sysreqs <- function(pkgdir) {
   }, error = function(e) NULL)
 }
 
+#' Text from a package's own output, with any byte that is not valid UTF-8 as its
+#' code, such as <e9>: nchar() and substr() stop at one, and the run would lose
+#' its coverage over the wording of its failure.
+.valid_text <- function(x) iconv(x, "UTF-8", "UTF-8", sub = "byte")
+
 #' Why a test file failed, from covr 4's condition: the file's name and the last
 #' lines of its output. covr's own message opens with the file's full temporary
 #' path, which would fill most of the 300 characters kept.
 .failure_reason <- function(w, max_chars = 300L) {
   reason <- sprintf("Failure in `%s`", basename(w$file))
-  out <- w$output[nzchar(trimws(w$output))]
+  out <- .valid_text(w$output)
+  out <- out[nzchar(trimws(out))]
   if (length(out) == 0L) return(substr(reason, 1L, max_chars))
   room <- max_chars - nchar(reason) - 1L
   size <- rev(cumsum(rev(nchar(out) + 1L))) - 1L     # of the lines from each to the last
@@ -478,7 +495,7 @@ install_sysreqs <- function(pkgdir) {
   failed <- Filter(function(w) !is.null(w$file), warnings)
   if (length(failed) == 0L) {
     return(list(status = "covr_error",
-                fail_reason = substr(conditionMessage(warnings[[1L]]), 1L, 300L)))
+                fail_reason = substr(.valid_text(conditionMessage(warnings[[1L]])), 1L, 300L)))
   }
   # covr looks for files whose name ends in "fail", so a package whose own name
   # does gives a second match besides the test's .Rout.fail.
@@ -599,7 +616,7 @@ install_sysreqs <- function(pkgdir) {
       }
     ),
     error = function(e) structure(
-      list(msg = conditionMessage(e), is_test_failure = inherits(e, "covr_error")),
+      list(msg = .valid_text(conditionMessage(e)), is_test_failure = inherits(e, "covr_error")),
       class = "cov_err")
   )
 

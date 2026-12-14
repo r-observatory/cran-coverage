@@ -22,9 +22,9 @@ MAX_ATTEMPTS      <- 3L
 RETRYABLE_STATUS  <- c("build_fail", "covr_error", "timeout")
 # A "dependency not available" build failure is usually transient (a package
 # index blip), so it stays retryable past MAX_ATTEMPTS. But some are permanent
-# (a dependency that lives only on Bioconductor, e.g. RBGL/phyloseq, is never in
-# the CRAN/PPM index), so bound the transient retries too instead of cycling such
-# a package forever. Higher than MAX_ATTEMPTS so genuinely-recoverable packages
+# (a dependency on neither CRAN nor Bioconductor, or archived from them, is never
+# in the index), so bound the transient retries too instead of cycling such a
+# package forever. Higher than MAX_ATTEMPTS so genuinely-recoverable packages
 # get the extra tries they need.
 TRANSIENT_MAX_ATTEMPTS <- 6L
 
@@ -50,10 +50,30 @@ PACKAGE_SOURCE    <- Sys.getenv("PACKAGE_SOURCE", "r2u")
 # Dated PPM snapshot ("YYYY-MM-DD" or "latest"); only used when PACKAGE_SOURCE=ppm.
 PPM_SNAPSHOT      <- Sys.getenv("PPM_SNAPSHOT", "latest")
 
+# The day each Bioconductor release came out, newest last, from release_dates in
+# https://bioconductor.org/config.yaml. Over 500 CRAN packages need something
+# from Bioconductor, and PPM keeps it by release, so a snapshot date has to be
+# turned into one. Add a line when moving a snapshot past a new release.
+BIOC_RELEASES     <- c("3.22" = "2025-10-30", "3.23" = "2026-04-29",
+                       "3.24" = "2026-11-26")
+
+#' The Bioconductor release that was current on the day of a PPM snapshot.
+#'
+#' @param snapshot "YYYY-MM-DD" or "latest".
+#' @return The release, e.g. "3.24".
+bioc_version <- function(snapshot = PPM_SNAPSHOT) {
+  out <- if (identical(snapshot, "latest")) BIOC_RELEASES else
+    BIOC_RELEASES[as.Date(BIOC_RELEASES) <= as.Date(snapshot)]
+  if (!length(out)) stop("no Bioconductor release known for snapshot ", snapshot)
+  names(out)[length(out)]
+}
+
 # Record which branches of each if and switch() the tests took, under covr 4.
-# Only on the tests pass: it slows the instrumented code. Set the variable to
-# "false" to turn it off; scripts/branch_check.R does, to compare the two.
-BRANCH_COVERAGE   <- !identical(tolower(Sys.getenv("BRANCH_COVERAGE", "true")), "false")
+# Off, because it can fail a suite that passes: covr evaluates each condition
+# inside covr:::branch(), so an error raised there names that as its caller,
+# and two of rlang 1.3.0's tests check the name. scripts/branch_check.R turns
+# it on, to compare the two.
+BRANCH_COVERAGE   <- identical(tolower(Sys.getenv("BRANCH_COVERAGE", "false")), "true")
 
 #' Major version of covr, for the places covr 3 and covr 4 differ. Rows written
 #' before covr_version was recorded everywhere are covr 3's.
