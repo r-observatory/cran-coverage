@@ -13,8 +13,8 @@ test_that("summary/file/function extraction on a known fixture", {
   expect_true(s$lines_total >= 2)
   expect_equal(s$lines_total, 2)
   expect_equal(s$lines_covered, 1)
-  # covr 4 counts an if's condition and each of its branches apart.
-  expect_equal(s$expr_total, if (covr_major() >= 4L) 5 else 2)
+  # covr counts an if's condition and each of its branches apart.
+  expect_equal(s$expr_total, 5)
   expect_equal(s$expr_covered, 1)
   expect_true(is.na(s$compiled_line_pct))
 
@@ -49,7 +49,7 @@ test_that("line counts agree with covr's own percentage when functions share a l
   s <- summarise_coverage(cov)
   expect_equal(s$line_pct, round(100 * s$lines_covered / s$lines_total, 4))
   expect_equal(sum(file_coverage(cov)$lines_total), s$lines_total)
-  if (covr_major() >= 4L) expect_equal(c(s$lines_total, s$lines_covered), c(1, 0))
+  expect_equal(c(s$lines_total, s$lines_covered), c(1, 0))
   expect_equal(nrow(function_coverage(cov)), 2L)
 })
 

@@ -1,8 +1,8 @@
 name: Collect coverage
-# The collect legs, called by each workflow that measures: update.yml with the
-# pins and releases of the live figures, recompute.yml with those of the covr 4
-# copy. Each leg measures its own share of package names and publishes its shard
-# database and raw covr objects to the internal release it is given.
+# The collect legs, called by update.yml. The image, snapshot and releases are
+# inputs so that a copy can be measured beside the live figures, as the move to
+# covr 4 did. Each leg measures its own share of package names and publishes its
+# shard database and raw covr objects to the internal release it is given.
 on:
   workflow_call:
     inputs:
@@ -116,8 +116,9 @@ jobs:
               echo "seeded shard ${SHARD_INDEX} from the canonical DB: ${PRIOR_ROWS} rows"
             fi
           fi
-          # The covr 4 copy has no canonical to seed from. Measuring from nothing
-          # would replace its shard database with a nearly empty one.
+          # Nothing to seed from, as when the canonical holds another covr's
+          # rows. Measuring from nothing would replace this leg's shard database
+          # with a nearly empty one.
           if [ "$PRIOR_ROWS" -eq 0 ] && has_prior_work "$INT_JSON"; then
             echo "::error::'${INTERNAL_TAG}' holds work of shard ${SHARD_INDEX} but no usable ${SHARD_ASSET}, so nothing was measured. If it is missing, put it back from the artifacts of the run that could not upload it."
             exit 1
@@ -155,8 +156,6 @@ jobs:
           # REST calls/hour) in minutes. They are bundled and uploaded once,
           # after the loop, by the block below.
           fails=0
-          processed=0
-          REMAIN=""
           # No-progress circuit breaker. `remaining` (never-done + under-cap
           # retryable units in this partition) must fall as shards complete. If
           # it does not decrease for NOPROGRESS_LIMIT consecutive shards, the
@@ -174,9 +173,6 @@ jobs:
               publish_db
               REMAIN=$(jq -r '.remaining' out/manifest.json 2>/dev/null || echo 1)
               case "$REMAIN" in ''|*[!0-9]*) REMAIN=1 ;; esac
-              n=$(jq -r '.processed' out/manifest.json 2>/dev/null || echo 0)
-              case "$n" in ''|*[!0-9]*) n=0 ;; esac
-              processed=$((processed + n))
               if [ "$REMAIN" -eq 0 ]; then break; fi
               if [ -n "$prev_remain" ] && [ "$REMAIN" -ge "$prev_remain" ]; then
                 noprogress=$((noprogress + 1))
@@ -206,15 +202,6 @@ jobs:
             if [ "$SECONDS" -ge "$BUDGET" ]; then break; fi
           done
           publish_db now
-          # What this leg did, for recompute.yml to decide on another run. A leg
-          # whose every shard failed does not know what is left, so it says
-          # nothing rather than zero.
-          if [ -n "$REMAIN" ]; then
-            mkdir -p out/report
-            jq -n --argjson i "$SHARD_INDEX" --argjson p "$processed" --argjson r "$REMAIN" \
-              '{index: $i, processed: $p, remaining: $r}' > out/report/leg-report.json
-            cat out/report/leg-report.json
-          fi
           # This leg's queued re-measures (data/requeue/requeue.tsv), for the run summary.
           if [ -n "${GITHUB_STEP_SUMMARY:-}" ] && [ -f out/manifest.json ]; then
             jq -r --arg s "$SHARD_INDEX" '.requeue // empty | "Shard \($s) queued re-measures: \(.queued) queued at the start of the run, \(.measured) measured, \(.failed) failed, \(.left) left (\(.capped) at the failure cap)."' \
@@ -270,12 +257,3 @@ jobs:
           path: out/unsent/
           if-no-files-found: ignore
           retention-days: 90
-      - name: Report what this leg did
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: leg-report-${{ matrix.index }}
-          path: out/report/
-          if-no-files-found: ignore
-          overwrite: true
-          retention-days: 7

@@ -1,8 +1,9 @@
-# Is the covr 4 copy ready to replace the covr 3 figures, and how do the two
-# differ? Run it on the live database and on the copy's shards merged into one:
+# Is a copy measured with a new major version of covr ready to replace the live
+# figures, and how do the two differ? Written for the move from covr 3 to covr 4
+# and kept for the next. Run it on the live database and on the copy's shards
+# merged into one, with the R of the copy's image:
 #   Rscript scripts/compare_covr.R <old.db> <new.db> <report.md> <figures.csv>
 # Exits 1 when the copy is not ready or fails more packages than it may.
-# Deleted once the move to covr 4 is over.
 
 MAX_OK_FALL_PCT <- 2
 NEW_RELEASE_DAYS <- 2
@@ -57,8 +58,7 @@ compare_coverage <- function(old, new, current, today) {
        # Nothing ok to compare with is no reason to go on either.
        stop = is.na(change) || change < -MAX_OK_FALL_PCT,
        figures = figures,
-       drops = utils::head(falls[order(falls$diff, falls$package), , drop = FALSE], 25L),
-       branch_median = if (any(!is.na(new$branch_pct))) stats::median(new$branch_pct, na.rm = TRUE) else NA_real_)
+       drops = utils::head(falls[order(falls$diff, falls$package), , drop = FALSE], 25L))
 }
 
 #' The comparison as Markdown lines, the verdict first.
@@ -90,7 +90,6 @@ coverage_report <- function(cmp) {
     "## Line coverage", "",
     if (length(d)) sprintf("The median change is %+.2f points. %s and %s.", stats::median(d), fell(5L), fell(20L))
     else "No package version has a figure from both.",
-    if (!is.na(cmp$branch_median)) c("", sprintf("The median branch coverage is %.1f%%.", cmp$branch_median)),
     "", "## How the runs ended", "",
     table_md(c("covr 3", "covr 4", "Package versions"), list(status$old, status$new, count(status$Freq))),
     if (nrow(cmp$drops)) c("", "## Largest falls", "",

@@ -12,7 +12,16 @@ object tarballs.
 - `coverage_file`, `coverage_function` - per-file and per-function coverage,
   the latter joinable to the analyzer function records on (file, label).
 - Raw covr objects, bundled by package first letter as `covr-raw-*.tar.gz`
-  release assets.
+  assets of the `internal-covr4` release.
+
+## covr 3 and covr 4
+
+Every current release was measured again with covr 4 in December 2026. Older
+releases keep the covr 3 figures they had. covr 4 counts coverage more
+strictly, so compare two figures only when the major versions in their
+`covr_version` are the same. The `internal` release holds the raw covr objects
+and shard databases of covr 3 as they were at the move. Nothing writes to it any
+more.
 
 ## Determinism
 
@@ -32,7 +41,7 @@ have a new release) against the prior database in `out/`, writing the updated
 `coverage_summary`, `coverage_file`, and `coverage_function` tables plus any
 raw covr objects under `out/raw/`. GitHub Actions runs shards on a schedule
 inside `rocker/r2u:noble`. Each runner saves its part of the database on the
-`internal` release every ten minutes and the raw-object tarballs at the end of
+`internal-covr4` release every ten minutes and the raw-object tarballs at the end of
 its run, and a last job merges the parts into the rolling `current` release.
 
 `data/requeue/requeue.tsv` lists package versions to measure again (package,

@@ -53,7 +53,6 @@ test_that("run_unit_dir classifies a hanging test suite as timeout, killed near 
 })
 
 test_that("a failing suite keeps its coverage and says which test failed", {
-  skip_if(covr_major() < 4L)
   res <- run_unit_dir("covfail", "1.0", make_failing_pkg())
   expect_identical(res$summary$covr_status, "test_error")
   expect_equal(res$summary$line_pct, 100)
@@ -83,7 +82,7 @@ test_that(".failure_reason keeps whole lines from the end, within the limit", {
   expect_identical(.failure_reason(none), "Failure in `a.Rout.fail`")
 })
 
-test_that("covr 4's warnings are sorted into failing tests and covr's own trouble", {
+test_that("covr's warnings are sorted into failing tests and covr's own trouble", {
   warn <- function(file, msg = "m") structure(
     list(message = msg, call = NULL, file = file, output = "last line"),
     class = c("covr_warning", "warning", "condition"))
@@ -106,4 +105,19 @@ test_that("a test process that is killed leaves no figure, not a false 0%", {
   expect_equal(r$summary$covr_status, "test_error")
   expect_true(is.null(r$summary$line_pct) || is.na(r$summary$line_pct))
   expect_null(r$file); expect_null(r$func); expect_null(r$raw)
+})
+
+test_that("a condition's error call still names the package's own function", {
+  # covr can record the branches taken (covr.branch_coverage), and then evaluates
+  # each condition inside covr:::branch(), so an error raised there names that as
+  # its caller. rlang 1.3.0's tests check the name and fail. So it stays off.
+  pkg <- make_fixture_pkg()
+  cat("check <- function(x) stop(simpleError('bad', sys.call(-1)))",
+      "outer <- function(x) if (check(x)) 1 else 2", "",
+      file = file.path(pkg, "R", "check.R"), sep = "\n")
+  writeLines(c("test_that(\"call\", {",
+               "  e <- tryCatch(covfix:::outer(1), error = identity)",
+               "  expect_identical(conditionCall(e)[[1]], quote(covfix:::outer))",
+               "})"), file.path(pkg, "tests", "testthat", "test-call.R"))
+  expect_identical(run_unit_dir("covfix", "1.0", pkg)$summary$covr_status, "ok")
 })

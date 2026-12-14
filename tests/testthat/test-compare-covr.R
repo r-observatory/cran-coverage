@@ -2,10 +2,10 @@
 
 # coverage_summary rows for some package versions, all ok at 80% unless told.
 cov_rows <- function(package, version = "1.0", status = "ok", pct = 80, attempts = 1L,
-                     reason = NA_character_, covr = "4.1.0", branch = NA_real_) {
+                     reason = NA_character_, covr = "4.1.0") {
   data.frame(package = package, version = version, covr_status = status, line_pct = pct,
              attempts = attempts, fail_reason = reason, covr_version = covr,
-             branch_pct = branch, stringsAsFactors = FALSE)
+             stringsAsFactors = FALSE)
 }
 today <- as.Date("2026-12-20")
 on_cran <- function(package, version = "1.0", days_ago = 30) {
@@ -81,10 +81,9 @@ test_that("a package without a figure on one side has no difference", {
 test_that("the report opens with the verdict", {
   pk <- sprintf("p%03d", 1:100)
   opens <- function(...) coverage_report(compare_coverage(...))[1]
-  ok <- coverage_report(compare_coverage(cov_rows(pk), cov_rows(pk, pct = 74, branch = 60), on_cran(pk), today))
+  ok <- coverage_report(compare_coverage(cov_rows(pk), cov_rows(pk, pct = 74), on_cran(pk), today))
   expect_match(ok[1], "^\\*\\*Ready to switch\\.\\*\\*")
   expect_true(any(grepl("100 of 100 .* fell by more than 5 points", ok)))
-  expect_true(any(grepl("branch coverage is 60", ok)))
   expect_match(opens(cov_rows(pk), cov_rows(pk[-1]), on_cran(pk), today), "^\\*\\*Not ready\\.\\*\\*")
   expect_match(opens(cov_rows(pk), cov_rows(pk, status = "test_error"), on_cran(pk), today), "^\\*\\*Stop\\.\\*\\*")
 })

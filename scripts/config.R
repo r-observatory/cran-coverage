@@ -68,15 +68,9 @@ bioc_version <- function(snapshot = PPM_SNAPSHOT) {
   names(out)[length(out)]
 }
 
-# Record which branches of each if and switch() the tests took, under covr 4.
-# Off, because it can fail a suite that passes: covr evaluates each condition
-# inside covr:::branch(), so an error raised there names that as its caller,
-# and two of rlang 1.3.0's tests check the name. scripts/branch_check.R turns
-# it on, to compare the two.
-BRANCH_COVERAGE   <- identical(tolower(Sys.getenv("BRANCH_COVERAGE", "false")), "true")
-
-#' Major version of covr, for the places covr 3 and covr 4 differ. Rows written
-#' before covr_version was recorded everywhere are covr 3's.
+#' Major version of covr. Figures from two of them do not compare, so a runner
+#' never resumes from another's rows (see subset_partition). Rows written before
+#' covr_version was recorded everywhere are covr 3's.
 #'
 #' @param version covr version(s): the installed one, or a covr_version column.
 #' @return Integer vector, one major version each.
