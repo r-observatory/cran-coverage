@@ -5,16 +5,27 @@ on:
   pull_request:
 jobs:
   test:
+    name: ${{ matrix.covr }}
     runs-on: ubuntu-latest
-    # The R and the packages the collect job in update.yml runs: its pinned
-    # image and its PPM snapshot. The rolling image moved to covr 4.1.0, which
-    # counts expressions differently and words install failures differently,
-    # so tests run on it said nothing about production. The first step checks
-    # that the two workflows still name the same image and snapshot.
-    container: rocker/r2u:noble@sha256:816279dd028627eef4c06416a25fb47f8943bab5f505f81510db55d5386667c5
+    # The R and the packages the collect legs run: each workflow's pinned image
+    # and its PPM snapshot. update.yml measures with covr 3 and recompute.yml
+    # with covr 4, and the two count expressions, lines and failures
+    # differently, so the scripts are tested on both. The first step checks
+    # that every pair the workflows name is one of these.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - covr: covr 3
+            image: rocker/r2u:noble@sha256:816279dd028627eef4c06416a25fb47f8943bab5f505f81510db55d5386667c5
+            snapshot: "2026-07-01"
+          - covr: covr 4
+            image: rocker/r2u:noble@sha256:cba79a1ae43bc489581624a88d70944e33038b7997c6d58776fc41073c275360
+            snapshot: "2026-12-12"
+    container: ${{ matrix.image }}
     env:
       PACKAGE_SOURCE: ppm
-      PPM_SNAPSHOT: "2026-07-01"
+      PPM_SNAPSHOT: ${{ matrix.snapshot }}
     defaults:
       run:
         shell: bash
@@ -22,22 +33,13 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Same image and snapshot as update.yml
-        run: |
-          set -euo pipefail
-          for pattern in 'rocker/r2u:noble@sha256:[0-9a-f]+' 'PPM_SNAPSHOT: "[0-9a-z-]+"'; do
-            here=$(grep -oE "$pattern" .github/workflows/test.yml | sort -u)
-            there=$(grep -oE "$pattern" .github/workflows/update.yml | sort -u)
-            if [ "$here" != "$there" ]; then
-              echo "::error::test.yml has '$here' where update.yml has '$there'; move them together"
-              exit 1
-            fi
-          done
+      - name: Same images and snapshots as the workflows that measure
+        run: bash tests/check-pins.sh
       - name: System tools + R packages from the PPM snapshot
         run: |
           set -euo pipefail
           apt-get update -qq || true
-          apt-get install -y --no-install-recommends pkg-config libcurl4-openssl-dev libssl-dev
+          apt-get install -y --no-install-recommends pkg-config jq libcurl4-openssl-dev libssl-dev
           Rscript -e '
             source("scripts/config.R"); source("scripts/coverage.R")
             cat("PPM:", use_ppm_source(), "| R", as.character(getRversion()), "\n")
@@ -47,6 +49,10 @@ jobs:
             print(ok)
             if (!all(ok)) { cat("FAIL: a package did not install or load\n"); quit(status = 1) }
             cat("covr", as.character(packageVersion("covr")), "\n")
+            want <- as.integer(sub("covr ", "", Sys.getenv("WANT_COVR")))
+            if (covr_major() != want) { cat("FAIL: this job is for covr", want, "\n"); quit(status = 1) }
           '
+        env:
+          WANT_COVR: ${{ matrix.covr }}
       - name: Run unit tests
         run: Rscript tests/testthat.R

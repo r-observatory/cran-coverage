@@ -49,3 +49,14 @@ SYSREQS_PLATFORM  <- "ubuntu-24.04"
 PACKAGE_SOURCE    <- Sys.getenv("PACKAGE_SOURCE", "r2u")
 # Dated PPM snapshot ("YYYY-MM-DD" or "latest"); only used when PACKAGE_SOURCE=ppm.
 PPM_SNAPSHOT      <- Sys.getenv("PPM_SNAPSHOT", "latest")
+
+#' Major version of covr, for the places covr 3 and covr 4 differ. Rows written
+#' before covr_version was recorded everywhere are covr 3's.
+#'
+#' @param version covr version(s): the installed one, or a covr_version column.
+#' @return Integer vector, one major version each.
+covr_major <- function(version = utils::packageVersion("covr")) {
+  v <- as.character(version)
+  v[is.na(v) | !nzchar(v)] <- "3"
+  as.integer(sub("[^0-9].*$", "", v))
+}

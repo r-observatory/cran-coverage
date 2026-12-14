@@ -13,7 +13,8 @@ test_that("summary/file/function extraction on a known fixture", {
   expect_true(s$lines_total >= 2)
   expect_equal(s$lines_total, 2)
   expect_equal(s$lines_covered, 1)
-  expect_equal(s$expr_total, 2)
+  # covr 4 counts an if's condition and each of its branches apart.
+  expect_equal(s$expr_total, if (covr_major() >= 4L) 5 else 2)
   expect_equal(s$expr_covered, 1)
   expect_true(is.na(s$compiled_line_pct))
 
