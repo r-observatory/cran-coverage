@@ -75,7 +75,10 @@ jobs:
           # from source. R packages come from the pinned PPM snapshot (below),
           # not apt, so their binaries are built against this exact R -- no
           # rolling-image ABI drift, so no source-rebuild heal is needed.
-          apt-get install -y --no-install-recommends git curl gh jq \
+          # pandoc is on CRAN's own machines, so tests use it without saying so
+          # (urlchecker's do): without it here, whether they pass depends on
+          # whether an earlier package installed it.
+          apt-get install -y --no-install-recommends git curl gh jq pandoc \
             pkg-config libcurl4-openssl-dev libssl-dev libxml2-dev
           # covr toolchain from the pinned PPM snapshot. The covr subprocess
           # installs each target's dependencies from the same snapshot
