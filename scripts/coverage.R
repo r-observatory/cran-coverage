@@ -436,6 +436,42 @@ install_sysreqs <- function(pkgdir) {
   }, error = function(e) NULL)
 }
 
+#' Why a test file failed, from covr 4's condition: the file's name and the last
+#' lines of its output. covr's own message opens with the file's full temporary
+#' path, which would fill most of the 300 characters kept.
+.failure_reason <- function(w, max_chars = 300L) {
+  reason <- sprintf("Failure in `%s`", basename(w$file))
+  out <- w$output[nzchar(trimws(w$output))]
+  if (length(out) == 0L) return(substr(reason, 1L, max_chars))
+  room <- max_chars - nchar(reason) - 1L
+  size <- rev(cumsum(rev(nchar(out) + 1L))) - 1L     # of the lines from each to the last
+  fits <- which(size <= room)
+  tail <- if (length(fits)) paste(out[fits[1L]:length(out)], collapse = "\n") else {
+    last <- out[length(out)]
+    substring(last, nchar(last) - room + 1L)
+  }
+  paste(reason, tail, sep = "\n")
+}
+
+#' What covr 4's covr_warning conditions (package_coverage(allow_failures =
+#' TRUE)) say about a run: list(status, fail_reason), or NULL when there are
+#' none. One that names a test's output file is a failing test. One that names
+#' none is a trace covr could not read, so the coverage is incomplete and the
+#' run is covr's error, to be tried again.
+.covr_failure <- function(warnings) {
+  if (length(warnings) == 0L) return(NULL)
+  failed <- Filter(function(w) !is.null(w$file), warnings)
+  if (length(failed) == 0L) {
+    return(list(status = "covr_error",
+                fail_reason = substr(conditionMessage(warnings[[1L]]), 1L, 300L)))
+  }
+  # covr looks for files whose name ends in "fail", so a package whose own name
+  # does gives a second match besides the test's .Rout.fail.
+  is_output <- vapply(failed, function(w) grepl("[.]fail$", w$file), logical(1))
+  w <- if (any(is_output)) failed[[which(is_output)[1L]]] else failed[[1L]]
+  list(status = "test_error", fail_reason = .failure_reason(w))
+}
+
 #' Defensive secondary signal: if some covr/testthat combination ever reports
 #' a failed test file as a warning rather than an error (not observed in the
 #' r2u environment this pipeline targets, but cheap to guard against), treat
@@ -516,13 +552,30 @@ install_sysreqs <- function(pkgdir) {
     try(covr:::clean_parse_data(), silent = TRUE)
   }, add = TRUE)
 
+  # covr 4 returns the coverage of a failing suite itself and reports each
+  # failure as a covr_warning (see .covr_failure). covr 3 throws instead, and
+  # the coverage is rebuilt from its trace files.
+  covr4 <- covr_major() >= 4L
+  measure <- function() {
+    if (covr4) {
+      covr::package_coverage(pkgdir, type = "tests", quiet = TRUE, clean = TRUE,
+                             install_path = install_path, allow_failures = TRUE)
+    } else {
+      covr::package_coverage(pkgdir, type = "tests", quiet = TRUE,
+                             clean = FALSE, install_path = install_path)
+    }
+  }
   test_warnings <- character(0)
+  covr_warnings <- list()
   cov <- tryCatch(
     withCallingHandlers(
-      covr::package_coverage(pkgdir, type = "tests", quiet = TRUE,
-                             clean = FALSE, install_path = install_path),
+      measure(),
       warning = function(w) {
-        test_warnings <<- c(test_warnings, conditionMessage(w))
+        if (inherits(w, "covr_warning")) {
+          covr_warnings[[length(covr_warnings) + 1L]] <<- w
+        } else {
+          test_warnings <<- c(test_warnings, conditionMessage(w))
+        }
         invokeRestart("muffleWarning")
       }
     ),
@@ -546,12 +599,18 @@ install_sysreqs <- function(pkgdir) {
     return(list(status = "covr_error", fail_reason = substr(cov$msg, 1, 300)))
   }
 
+  failure <- .covr_failure(covr_warnings)
+  if (identical(failure$status, "covr_error")) return(failure)
+
   s   <- summarise_coverage(cov)
   fcv <- .tag_pv(file_coverage(cov), package, version)
   fnv <- .tag_pv(function_coverage(cov), package, version)
   raw <- serialize(cov, connection = NULL)
 
-  if (.warn_is_test_failure(test_warnings)) {
+  if (!is.null(failure)) {
+    return(c(failure, list(summary = s, file = fcv, func = fnv, raw = raw)))
+  }
+  if (!covr4 && .warn_is_test_failure(test_warnings)) {
     bad <- test_warnings[grepl("test.*fail|fail.*test|FAIL\\s+[1-9]",
                                test_warnings, ignore.case = TRUE)]
     return(list(status = "test_error", fail_reason = substr(bad[1], 1, 300),

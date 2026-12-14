@@ -289,6 +289,8 @@ run_shard <- function(io, out_dir, shard_size = SHARD_SIZE,
     wd <- tempfile(paste0("cov_", pkg, "_")); dir.create(wd)
     res <- tryCatch(io$run(pkg, v, wd),
       error = function(e) list(summary = data.frame(package = pkg, version = v,
+        r_version = as.character(getRversion()),
+        covr_version = coverage_fingerprint()$covr_version,
         covr_status = "covr_error", line_pct = NA_real_,
         fail_reason = conditionMessage(e), stringsAsFactors = FALSE),
         file = NULL, func = NULL, raw = NULL))

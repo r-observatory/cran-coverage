@@ -182,3 +182,18 @@ test_that("select_shard caps transient 'not available' retries at TRANSIENT_MAX_
   under_cap <- transform(at_cap, attempts = TRANSIENT_MAX_ATTEMPTS - 1L)
   expect_true("stuck" %in% select_shard(universe, under_cap, 10L))
 })
+
+test_that("a crashed measurement still names its covr and R", {
+  io <- list(
+    package_list = function() data.frame(package = "boom", latest_version = "1",
+                                         stringsAsFactors = FALSE),
+    run = function(...) stop("boom"))
+  out <- tempfile("out_"); on.exit(unlink(out, recursive = TRUE))
+  suppressMessages(run_shard(io, out))
+  con <- open_db(file.path(out, DB_FILENAME))
+  on.exit(DBI::dbDisconnect(con), add = TRUE, after = FALSE)
+  got <- DBI::dbGetQuery(con, "SELECT covr_status, covr_version, r_version FROM coverage_summary")
+  expect_identical(got$covr_status, "covr_error")
+  expect_identical(got$covr_version, as.character(packageVersion("covr")))
+  expect_identical(got$r_version, as.character(getRversion()))
+})
