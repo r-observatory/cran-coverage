@@ -48,6 +48,11 @@ jobs:
             ok <- vapply(need, requireNamespace, logical(1), quietly = TRUE)
             print(ok)
             if (!all(ok)) { cat("FAIL: a package did not install or load\n"); quit(status = 1) }
+            # A repository that cannot be read is only a warning to
+            # install.packages, and then every package that needs it fails.
+            n <- vapply(ppm_repos(), function(u) nrow(available.packages(repos = u)), 1L)
+            print(n)
+            if (any(n == 0L)) { cat("FAIL: a package repository is empty\n"); quit(status = 1) }
             cat("covr", as.character(packageVersion("covr")), "\n")
             want <- as.integer(sub("covr ", "", Sys.getenv("WANT_COVR")))
             if (covr_major() != want) { cat("FAIL: this job is for covr", want, "\n"); quit(status = 1) }

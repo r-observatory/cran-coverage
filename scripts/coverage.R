@@ -45,19 +45,30 @@ coverage_fingerprint <- function(seed = COVERAGE_SEED) {
   )
 }
 
-#' Point install.packages at a dated Posit PPM Ubuntu-noble binary snapshot so
-#' dependency binaries are built against the running R and cannot drift out of
-#' ABI with it. The HTTPUserAgent header is what makes PPM serve binaries (for
-#' this exact R) rather than source; bspm is turned off so it cannot divert the
-#' install back to the rolling apt repo. Returns the repo URL.
 #' URL of the dated Posit PPM Ubuntu-noble repository for a snapshot.
 ppm_url <- function(snapshot = PPM_SNAPSHOT)
   sprintf("https://packagemanager.posit.co/cran/__linux__/noble/%s", snapshot)
 
+#' Every repository dependencies come from at a snapshot: CRAN, and the
+#' Bioconductor release of that day. Its annotation and experiment packages are
+#' there because its software packages need some of them.
+ppm_repos <- function(snapshot = PPM_SNAPSHOT) {
+  bioc <- sprintf(
+    "https://packagemanager.posit.co/bioconductor/__linux__/noble/%s/packages/%s/%s",
+    snapshot, bioc_version(snapshot), c("bioc", "data/annotation", "data/experiment"))
+  c(PPM = ppm_url(snapshot),
+    stats::setNames(bioc, c("BioCsoft", "BioCann", "BioCexp")))
+}
+
+#' Point install.packages at a dated Posit PPM Ubuntu-noble binary snapshot so
+#' dependency binaries are built against the running R and cannot drift out of
+#' ABI with it. The HTTPUserAgent header is what makes PPM serve binaries (for
+#' this exact R) rather than source; bspm is turned off so it cannot divert the
+#' install back to the rolling apt repo. Returns the URL of the CRAN one.
 use_ppm_source <- function(snapshot = PPM_SNAPSHOT) {
   url <- ppm_url(snapshot)
   options(
-    repos = c(PPM = url),
+    repos = ppm_repos(snapshot),
     HTTPUserAgent = sprintf(
       "R/%s R (%s)", getRversion(),
       paste(getRversion(), R.version$platform, R.version$arch, R.version$os))
@@ -313,10 +324,10 @@ function_coverage <- function(cov) {
 # package. install_sysreqs runs in the parent process, so this persists across a
 # shard's packages.
 .PPM_DB <- new.env(parent = emptyenv())
-.ppm_db <- function() {
+.ppm_db <- function(repos = ppm_repos()) {
   if (is.null(.PPM_DB$db))
     .PPM_DB$db <- tryCatch(
-      available.packages(repos = ppm_url(), fields = "SystemRequirements"),
+      available.packages(repos = repos, fields = "SystemRequirements"),
       error = function(e) NULL)
   .PPM_DB$db
 }

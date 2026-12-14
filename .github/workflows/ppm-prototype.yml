@@ -82,8 +82,10 @@ jobs:
             cat("PACKAGE_SOURCE =", PACKAGE_SOURCE, "| PPM_SNAPSHOT =", PPM_SNAPSHOT, "\n\n")
             # A mix that stresses PPM dependency resolution: dependency-heavy
             # tidyverse pieces (incl. the cpp11/vctrs stack that broke under
-            # r2u) and a compiled package.
-            probe <- c("glue","cli","scales","stringr","tibble","data.table")
+            # r2u), a compiled package, one that needs Bioconductor to install
+            # (restfulr) and one whose tests do (fuzzyjoin).
+            probe <- c("glue","cli","scales","stringr","tibble","data.table",
+                       "restfulr","fuzzyjoin")
             db <- available.packages(repos = "https://cloud.r-project.org")
             cat(sprintf("%-12s %-11s %-8s %-8s %s\n","package","status","line","tests","secs"))
             for (p in probe) {
