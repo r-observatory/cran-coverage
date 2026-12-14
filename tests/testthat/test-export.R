@@ -121,3 +121,24 @@ test_that("bundle_partitions honours a custom asset-name prefix", {
   bundle_partitions(root, outd, prefix = "covr-raw-s2-")
   expect_true(file.exists(file.path(outd, "covr-raw-s2-a.tar.gz")))
 })
+
+test_that("a version that lost its coverage keeps no old file or function rows", {
+  out <- cov_db("a", "2", "3.6.5", files = c("R/x.R", "R/y.R"))
+  merge_shards(cov_db("a", "1", "3.6.5", files = "R/x.R"), out)
+  merge_shards(cov_db("a", "2", "4.1.0", status = "timeout"), out)
+  expect_equal(child_rows(out, "a", "2"), c(0L, 0L))
+  expect_equal(child_rows(out, "a", "1"), c(1L, 1L))   # the older release keeps its rows
+  expect_equal(summary_row_count(out), 2L)
+})
+
+test_that("a shard that cannot be merged leaves the database as it was", {
+  out <- cov_db("a", "1", "3.6.5", files = "R/x.R")
+  bad <- cov_db("a", "1", "4.1.0", files = "R/x.R")
+  con <- open_db(bad)
+  DBI::dbExecute(con, "ALTER TABLE coverage_function ADD COLUMN surprise TEXT")
+  DBI::dbDisconnect(con)
+  expect_error(merge_shards(bad, out))
+  expect_equal(child_rows(out, "a", "1"), c(1L, 1L))
+  con <- open_db(out); on.exit(DBI::dbDisconnect(con))
+  expect_equal(DBI::dbGetQuery(con, "SELECT covr_version FROM coverage_summary")$covr_version, "3.6.5")
+})

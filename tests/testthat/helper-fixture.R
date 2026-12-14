@@ -82,3 +82,26 @@ make_shared_line_pkg <- function() {
              file.path(d, "tests", "testthat", "test-add.R"))
   d
 }
+
+#' A coverage database of package versions and the covr that measured each. The
+#' first one gets a file row and a function row for each of `files`.
+cov_db <- function(package, version, covr, status = "ok", files = character(0)) {
+  p <- tempfile(fileext = ".db"); con <- open_db(p); on.exit(DBI::dbDisconnect(con))
+  rows <- if (length(files)) {
+    data.frame(package = package[1], version = version[1], file = files,
+               lines_total = 2, lines_covered = 1, coverage_pct = 50)
+  }
+  upsert_coverage(con,
+    data.frame(package = package, version = version, covr_status = status,
+               covr_version = covr, stringsAsFactors = FALSE),
+    rows, if (length(files)) cbind(rows, label = "f"))
+  p
+}
+
+#' File and function rows a database holds for one package version.
+child_rows <- function(path, package, version) {
+  con <- open_db(path); on.exit(DBI::dbDisconnect(con))
+  vapply(c("coverage_file", "coverage_function"), function(t) as.integer(DBI::dbGetQuery(con,
+    sprintf("SELECT COUNT(*) n FROM %s WHERE package=? AND version=?", t),
+    params = list(package, version))$n), 1L, USE.NAMES = FALSE)
+}

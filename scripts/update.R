@@ -23,26 +23,32 @@ package_partition <- function(package, n) {
 #' Used at matrix cutover (no per-runner shard published yet) and to
 #' self-heal a lost shard: copies just the rows whose package falls in this
 #' runner's partition out of the canonical cran-coverage.db, so the runner
-#' resumes instead of recomputing coverage the canonical already holds.
+#' resumes instead of recomputing coverage the canonical already holds. Rows
+#' another major version of covr measured are left out: the runner would take
+#' them as done and never measure those versions with its own.
 #'
 #' @param src_path Canonical database to read from.
 #' @param dst_path Shard database to create.
 #' @param index    This runner's partition index.
 #' @param count    Total number of partitions.
+#' @param major    Major version of covr whose rows to copy.
 #' @return Invisibly, the number of coverage_summary rows written.
-subset_partition <- function(src_path, dst_path, index, count) {
+subset_partition <- function(src_path, dst_path, index, count,
+                             major = covr_major()) {
   if (summary_row_count(src_path) == 0L) return(invisible(0L))
   src <- DBI::dbConnect(RSQLite::SQLite(), src_path)
   on.exit(DBI::dbDisconnect(src), add = TRUE)
   tbls <- DBI::dbListTables(src)
   summ <- DBI::dbGetQuery(src, "SELECT * FROM coverage_summary")
-  keep <- package_partition(summ$package, count) == index
+  measured_by <- if (is.null(summ$covr_version)) NA_character_ else summ$covr_version
+  keep <- package_partition(summ$package, count) == index &
+    covr_major(measured_by) == major
   summ <- summ[keep, , drop = FALSE]
-  pkgs <- summ$package
+  key  <- function(d) paste(d$package, d$version, sep = "\x1f")
   grab <- function(tbl) {
     if (!tbl %in% tbls) return(NULL)
     d <- DBI::dbGetQuery(src, sprintf("SELECT * FROM %s", tbl))
-    d[d$package %in% pkgs, , drop = FALSE]
+    d[key(d) %in% key(summ), , drop = FALSE]
   }
   filed <- grab("coverage_file")
   funcd <- grab("coverage_function")

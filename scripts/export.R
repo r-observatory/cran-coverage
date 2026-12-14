@@ -570,14 +570,43 @@ gh_release_downloader <- function(tag) {
   }
 }
 
+#' Replace every stored row of many package versions at once.
+#'
+#' The file and function rows go in one statement per table: neither table has
+#' an index, so deleting them one package version at a time would read the whole
+#' table each time. Call it inside a transaction.
+#'
+#' @param con,summary_df,file_df,func_df As in upsert_coverage.
+replace_versions <- function(con, summary_df, file_df, func_df) {
+  children <- list(coverage_file = file_df, coverage_function = func_df)
+  keys <- unique(do.call(rbind, lapply(
+    c(list(summary_df), unname(children)),
+    function(d) if (!is.null(d)) d[c("package", "version")])))
+  DBI::dbExecute(con, "CREATE TEMP TABLE IF NOT EXISTS replaced (
+    package TEXT, version TEXT, PRIMARY KEY (package, version)) WITHOUT ROWID")
+  DBI::dbExecute(con, "DELETE FROM temp.replaced")
+  DBI::dbAppendTable(con, "replaced", keys)
+  for (tbl in names(children)) {
+    DBI::dbExecute(con, sprintf(
+      "DELETE FROM %s WHERE (package, version) IN (SELECT package, version FROM temp.replaced)",
+      tbl))
+    if (!is.null(children[[tbl]])) {
+      DBI::dbAppendTable(con, tbl, .coerce_logicals(children[[tbl]]))
+    }
+  }
+  upsert_coverage(con, summary_df, NULL, NULL)
+}
+
 #' Merge per-shard coverage databases into one canonical database.
 #'
 #' Matrix runners each publish their own cran-coverage-shard-<i>.db so no
 #' two writers clobber a single shared asset. A downstream merge job folds
-#' them into the canonical cran-coverage.db that consumers read. Each
-#' shard's coverage_summary/file/function rows are upserted (delete then
-#' append per package/version), so a package appearing in two shards keeps
-#' the last-written row rather than duplicating.
+#' them into the canonical cran-coverage.db that consumers read. Every package
+#' version a shard holds replaces the canonical's as a whole: its summary, file
+#' and function rows together, so a version measured again never keeps a file or
+#' function row its new measurement lacks. A package appearing in two shards
+#' keeps the last-written rows. Each shard is one transaction, so one that
+#' cannot be merged changes nothing.
 #'
 #' @param shard_paths Character vector of per-shard database file paths.
 #'   Missing or unreadable shards are skipped.
@@ -596,7 +625,7 @@ merge_shards <- function(shard_paths, out_path) {
     funcd <- if ("coverage_function" %in% tbls)
       DBI::dbGetQuery(src, "SELECT * FROM coverage_function") else NULL
     DBI::dbDisconnect(src)
-    upsert_coverage(con, summ, filed, funcd)
+    DBI::dbWithTransaction(con, replace_versions(con, summ, filed, funcd))
   }
   invisible(as.integer(
     DBI::dbGetQuery(con, "SELECT COUNT(*) n FROM coverage_summary")$n))

@@ -127,7 +127,7 @@ test_that("subset_partition keeps only its partition's packages and their rows",
     NULL)
   DBI::dbDisconnect(con)
   dst <- tempfile(fileext = ".db"); on.exit(unlink(dst), add = TRUE)
-  n <- subset_partition(src, dst, index = 2L, count = 8L)
+  n <- subset_partition(src, dst, index = 2L, count = 8L, major = 3L)
   con2 <- open_db(dst); on.exit(DBI::dbDisconnect(con2), add = TRUE)
   got <- DBI::dbGetQuery(con2, "SELECT package FROM coverage_summary")$package
   expect_true(all(package_partition(got, 8L) == 2L))       # only partition 2
@@ -143,4 +143,36 @@ test_that("popularity_rank reads the ranked list and skips comments", {
   writeLines(c("# a comment", "", "ggplot2", "dplyr", "  Rcpp  "), f)
   expect_equal(popularity_rank(f), c("ggplot2", "dplyr", "Rcpp"))
   expect_identical(popularity_rank(tempfile()), character(0))  # absent -> empty
+})
+
+test_that("a runner is reseeded only with rows from its own covr", {
+  src <- cov_db(c("a", "b", "c"), "1", c("3.6.5", "4.1.0", NA), files = "R/x.R")
+  seeded <- function(major) {
+    dst <- tempfile(fileext = ".db")
+    n <- subset_partition(src, dst, 0L, 1L, major = major)
+    con <- open_db(dst); on.exit(DBI::dbDisconnect(con))
+    list(n = n, packages = sort(analyzed_state(con)$package),
+         files = DBI::dbGetQuery(con, "SELECT package FROM coverage_file")$package)
+  }
+  expect_identical(seeded(4L), list(n = 1L, packages = "b", files = character(0)))
+  expect_identical(seeded(3L), list(n = 2L, packages = c("a", "c"), files = "a"))
+})
+
+test_that("a database that names no covr at all is covr 3's", {
+  src <- tempfile(fileext = ".db"); con <- open_db(src)
+  upsert_coverage(con, data.frame(package = "a", version = "1", covr_status = "ok",
+                                  stringsAsFactors = FALSE), NULL, NULL)
+  DBI::dbDisconnect(con)
+  expect_equal(subset_partition(src, tempfile(fileext = ".db"), 0L, 1L, major = 3L), 1L)
+  expect_equal(subset_partition(src, tempfile(fileext = ".db"), 0L, 1L, major = 4L), 0L)
+})
+
+test_that("a file row follows its own version, not just its package", {
+  # Package a was measured by covr 3 at version 1 and by covr 4 at version 2.
+  src <- cov_db("a", "1", "3.6.5", files = c("R/x.R", "R/y.R"))
+  merge_shards(cov_db("a", "2", "4.1.0", files = "R/x.R"), src)
+  dst <- tempfile(fileext = ".db")
+  subset_partition(src, dst, 0L, 1L, major = 4L)
+  expect_equal(child_rows(dst, "a", "1"), c(0L, 0L))
+  expect_equal(child_rows(dst, "a", "2"), c(1L, 1L))
 })
