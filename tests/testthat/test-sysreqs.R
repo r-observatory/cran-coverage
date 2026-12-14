@@ -73,6 +73,18 @@ test_that(".resolve_tree_sysreqs_apt resolves a DEPENDENCY's sysreqs, not just t
   expect_true(all(nzchar(apt)))
 })
 
+test_that("the packages only the tests use have their system libraries resolved too", {
+  # generics' tests use pkgload, which needs fs, which needs libuv. Without it
+  # they fail, unless an earlier package on the same runner installed libuv.
+  db <- .mkdb(list(T = c(Imports = "F", Suggests = "Z"), F = c(), Z = c()))
+  pkgdir <- .mkpkg_desc(list(Suggests = "T (>= 3.0.0)"))
+  expect_setequal(.dep_tree(pkgdir, db), c("T", "F"))   # not T's own Suggests
+
+  skip_if_not_installed("pkgdepends")
+  db <- .mkdb(list(T = c(Imports = "F"), F = c(SystemRequirements = "GNU GSL")))
+  expect_gte(length(.resolve_tree_sysreqs_apt(pkgdir, db)), 1L)
+})
+
 test_that("install_sysreqs reads the target DESCRIPTION and is best-effort", {
   rm(list = ls(.SYSREQS_DONE), envir = .SYSREQS_DONE)   # isolate from other tests
   mkpkg <- function(sysreqs) {

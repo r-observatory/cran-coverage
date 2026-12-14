@@ -65,5 +65,5 @@ jobs:
           fi
           echo "$word" | tee -a "$GITHUB_STEP_SUMMARY"
           if [ "$word" = go ]; then
-            gh workflow run recompute.yml --ref main -f time_budget_seconds="$BUDGET"
+            gh workflow run recompute.yml --ref "$GITHUB_REF_NAME" -f time_budget_seconds="$BUDGET"
           fi

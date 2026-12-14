@@ -321,9 +321,12 @@ function_coverage <- function(cov) {
   .PPM_DB$db
 }
 
-#' Recursive hard-dependency names (Depends/Imports/LinkingTo) of the target,
-#' expanded over an available.packages() `db`. Base and absent packages fall out
-#' naturally (they are not in the db); R is dropped.
+#' Every package the target's tests can load: its Depends, Imports, LinkingTo
+#' and Suggests, with the recursive hard dependencies of each, expanded over an
+#' available.packages() `db`. The Suggests matter because the tests use them:
+#' left out, a test passes only when an earlier package on the same runner
+#' happened to install the system library it needs. Base and absent packages
+#' fall out naturally (they are not in the db); R is dropped.
 .dep_tree <- function(pkgdir, db) {
   desc <- tryCatch(read.dcf(file.path(pkgdir, "DESCRIPTION")),
                    error = function(e) NULL)
@@ -335,7 +338,7 @@ function_coverage <- function(cov) {
     x[nzchar(x) & x != "R"]
   }
   direct <- unique(c(parse_deps(fld("Depends")), parse_deps(fld("Imports")),
-                     parse_deps(fld("LinkingTo"))))
+                     parse_deps(fld("LinkingTo")), parse_deps(fld("Suggests"))))
   rec <- tryCatch(
     unlist(tools::package_dependencies(direct, db, recursive = TRUE,
              which = c("Depends", "Imports", "LinkingTo")), use.names = FALSE),
@@ -343,8 +346,8 @@ function_coverage <- function(cov) {
   setdiff(unique(c(direct, rec)), "R")
 }
 
-#' Resolve apt packages for the target's SystemRequirements AND every package in
-#' its recursive dependency tree (each dep's SystemRequirements read from `db`).
+#' Resolve apt packages for the target's SystemRequirements and for those of every
+#' package its tests can load (see .dep_tree), which are read from `db`.
 #' The PPM path: PPM binaries do not auto-install their system libraries, so the
 #' whole tree must be pre-seeded, not just the target.
 .resolve_tree_sysreqs_apt <- function(pkgdir, db, platform = SYSREQS_PLATFORM) {
