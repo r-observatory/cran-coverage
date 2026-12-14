@@ -64,3 +64,21 @@ make_hanging_pkg <- function() {
              file.path(d, "tests", "testthat", "test-add.R"))
   d
 }
+
+#' A package with two functions on one line, only one of them tested. covr 4
+#' tallies a line once for each function on it but counts it once in its own
+#' percentages, so the line counts must too.
+make_shared_line_pkg <- function() {
+  d <- tempfile("covshare_"); dir.create(file.path(d, "R"), recursive = TRUE)
+  dir.create(file.path(d, "tests", "testthat"), recursive = TRUE)
+  writeLines(c("Package: covshare","Version: 1.0","Title: t","Description: t.",
+               "License: MIT","Suggests: testthat"), file.path(d, "DESCRIPTION"))
+  writeLines(c("export(add)", "export(two)"), file.path(d, "NAMESPACE"))
+  writeLines("add <- function(a, b) a + b; two <- function(x) x + 1",
+             file.path(d, "R", "f.R"))
+  writeLines("library(testthat); library(covshare); test_check(\"covshare\")",
+             file.path(d, "tests", "testthat.R"))
+  writeLines("test_that(\"add\", { expect_equal(add(1,2), 3) })",
+             file.path(d, "tests", "testthat", "test-add.R"))
+  d
+}

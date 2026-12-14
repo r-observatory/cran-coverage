@@ -87,6 +87,15 @@ use_ppm_source <- function(snapshot = PPM_SNAPSHOT) {
   tl[!.is_compiled_file(tl$filename), , drop = FALSE]
 }
 
+#' A per-line tally with each physical line once. covr 4's tally has a row for
+#' every function on a line, while its own percentages count the line once, with
+#' the smallest count of its functions. covr 3 counts the rows as they are, so
+#' its tally is returned unchanged and line_pct matches the counts under both.
+.physical_lines <- function(tl) {
+  if (covr_major() < 4L || nrow(tl) == 0L) return(tl)
+  stats::aggregate(value ~ filename + line, tl, min)
+}
+
 #' One-row summary. True line counts (from a per-line tally), true expression
 #' counts (from the traced-expression data frame), line/expression
 #' percentages, and the compiled split.
@@ -96,7 +105,7 @@ summarise_coverage <- function(cov) {
   cc <- df[df$is_compiled, , drop = FALSE]
   pct <- function(x) if (nrow(x) == 0L) NA_real_ else round(100 * mean(x$covered), 4)
 
-  tl <- .r_line_tally(cov)
+  tl <- .physical_lines(.r_line_tally(cov))
   lines_covered <- sum(tl$value > 0)
 
   data.frame(
@@ -121,7 +130,7 @@ summarise_coverage <- function(cov) {
 #' with any covered expression on it counts as covered once, not once per
 #' traced expression that falls on that line.
 file_coverage <- function(cov) {
-  tl <- .r_line_tally(cov)
+  tl <- .physical_lines(.r_line_tally(cov))
   if (nrow(tl) == 0L) {
     return(data.frame(file = character(), lines_covered = integer(),
                       lines_total = integer(), coverage_pct = numeric(),
@@ -139,8 +148,9 @@ file_coverage <- function(cov) {
 
 #' Per-function coverage. Joined on (file, label) using the `functions`
 #' column from the same per-line tally (see .r_line_tally), so line counts
-#' here agree with file_coverage and summarise_coverage. covr labels S4
-#' methods by signature and R6/RC methods by bare name; we keep the label
+#' here agree with file_coverage and summarise_coverage, except that a line two
+#' functions share counts for both. covr 3 labels S4 methods by signature and
+#' covr 4 by generic and signature; R6/RC methods go by bare name. We keep the label
 #' verbatim and also carry the file so downstream reconciliation with the
 #' analyzer is possible, and we never assume a 1:1 name match.
 function_coverage <- function(cov) {
