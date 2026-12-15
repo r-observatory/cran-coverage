@@ -71,6 +71,17 @@ test_that("a byte that is not valid UTF-8 in a test's output is kept as its code
   expect_identical(.covr_failure(list(unreadable))$fail_reason, "bad trace caf<e9>")
 })
 
+test_that("bytes R rejects are kept as codes, even where iconv lets them through", {
+  # CopernicusDataspace 0.0.5 prints binary data: a lead byte past U+10FFFF and
+  # an encoded surrogate, which iconv passes and trimws() stops at.
+  odd <- rawToChar(as.raw(c(0x4c, 0xf7, 0xa4, 0x94, 0x80, 0x20, 0xed, 0xaa, 0xb2, 0x21)))
+  w <- list(file = "/tmp/x/testthat.Rout.fail", output = c(odd, "Execution halted"))
+  expect_identical(.failure_reason(w),
+                   "Failure in `testthat.Rout.fail`\nL<f7><a4><94><80> <ed><aa><b2>!\nExecution halted")
+  expect_true(all(validUTF8(.valid_text(c(odd, "caf\u00e9", NA)))))
+  expect_identical(.valid_text(c("caf\u00e9", NA)), c("caf\u00e9", NA))
+})
+
 test_that(".failure_reason keeps whole lines from the end, within the limit", {
   w <- list(file = "/tmp/covr_lib_1/pkg/pkg-tests/testthat.Rout.fail",
             output = c(strrep("x", 400), "second", "last"))

@@ -402,7 +402,18 @@ install_sysreqs <- function(pkgdir) {
 #' Text from a package's own output, with any byte that is not valid UTF-8 as its
 #' code, such as <e9>: nchar() and substr() stop at one, and the run would lose
 #' its coverage over the wording of its failure.
-.valid_text <- function(x) iconv(x, "UTF-8", "UTF-8", sub = "byte")
+.valid_text <- function(x) {
+  x <- iconv(x, "UTF-8", "UTF-8", sub = "byte")
+  # iconv lets through some runs R rejects, such as a lead byte past U+10FFFF or
+  # an encoded surrogate, so a string R still finds invalid has every byte past
+  # ASCII written as its code.
+  for (i in which(!is.na(x) & !validUTF8(x))) {
+    b <- as.integer(charToRaw(x[i]))
+    x[i] <- paste(ifelse(b < 128L, vapply(b, function(v) rawToChar(as.raw(v)), ""),
+                         sprintf("<%02x>", b)), collapse = "")
+  }
+  x
+}
 
 #' Why a test file failed, from covr's condition: the file's name and the last
 #' lines of its output. covr's own message opens with the file's full temporary
