@@ -235,6 +235,25 @@ function_coverage <- function(cov) {
         msg, ignore.case = TRUE)
 }
 
+#' Why a package failed to install, in at most `max_chars`: covr's first line,
+#' then the error lines from installing it again (`detail`). covr 4's message
+#' goes on with R CMD INSTALL's whole output, which would fill the room before
+#' the error is reached, so that is used only when `detail` is empty, from its
+#' end.
+.build_fail_reason <- function(msg, detail, max_chars = 300L) {
+  lines <- strsplit(msg, "\n", fixed = FALSE)[[1L]]
+  first <- lines[1L]
+  detail <- .valid_text(detail)
+  rest  <- if (nzchar(detail)) detail else {
+    out <- trimws(lines[-1L])
+    out <- out[nzchar(out)]
+    room <- max_chars - nchar(first) - 1L
+    keep <- out[rev(cumsum(rev(nchar(out) + 3L))) - 3L <= room]
+    paste(keep, collapse = " | ")
+  }
+  substr(if (nzchar(rest)) paste(first, rest) else first, 1L, max_chars)
+}
+
 #' On a build failure, run a plain R CMD INSTALL of the target to capture the
 #' actual compiler/parser/dependency error, so the recorded reason is
 #' actionable instead of covr's generic "Package installation did not
@@ -540,8 +559,7 @@ install_sysreqs <- function(pkgdir) {
   if (inherits(cov, "cov_err")) {
     if (.is_build_failure(cov$msg)) {
       detail <- tryCatch(.capture_install_error(pkgdir), error = function(e) "")
-      reason <- if (nzchar(detail)) paste0(cov$msg, " ", detail) else cov$msg
-      return(list(status = "build_fail", fail_reason = substr(reason, 1, 300)))
+      return(list(status = "build_fail", fail_reason = .build_fail_reason(cov$msg, detail)))
     }
     return(list(status = "covr_error", fail_reason = substr(cov$msg, 1, 300)))
   }
