@@ -125,6 +125,19 @@ test_that("nor does one whose package ran compiled code when it was installed", 
   expect_null(res$raw)
 })
 
+test_that("a failing suite whose only run lines are compiled ones loading the package has no figure", {
+  res <- run_unit_dir("covload", "1.0", make_onload_fail_pkg(compiled = TRUE))
+  expect_identical(res$summary$covr_status, "test_error")
+  expect_true(is.na(res$summary$line_pct))
+  expect_null(res$raw)
+})
+
+test_that("a failing suite that ran no line at all keeps its 0%", {
+  res <- run_unit_dir("covload", "1.0", make_onload_fail_pkg())
+  expect_identical(res$summary$covr_status, "test_error")
+  expect_identical(res$summary$line_pct, 0)
+})
+
 test_that("a condition's error call still names the package's own function", {
   # covr can record the branches taken (covr.branch_coverage), and then evaluates
   # each condition inside covr:::branch(), so an error raised there names that as
