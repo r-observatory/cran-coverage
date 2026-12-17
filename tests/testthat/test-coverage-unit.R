@@ -110,6 +110,18 @@ test_that("covr's warnings are sorted into failing tests and covr's own trouble"
                              fail_reason = "Can't read coverage trace file 'x'."))
 })
 
+test_that("a trace covr could not read is covr's error, even beside a failing test", {
+  warn <- function(file, msg = "m") structure(
+    list(message = msg, call = NULL, file = file, output = "last line"),
+    class = c("covr_warning", "warning", "condition"))
+  # covr says the coverage "will be incomplete", so the failing test's figure
+  # would be too low; it is tried again instead.
+  got <- .covr_failure(list(warn("/lib/x-tests/testthat.Rout.fail"),
+                            warn(NULL, "Can't read coverage trace file 'x'.")))
+  expect_identical(got, list(status = "covr_error",
+                             fail_reason = "Can't read coverage trace file 'x'."))
+})
+
 test_that("a test process that is killed leaves no figure, not a false 0%", {
   skip_if_not_installed("covr"); skip_if_not_installed("callr")
   r <- run_unit_dir("covkill", "1.0", make_killed_pkg())

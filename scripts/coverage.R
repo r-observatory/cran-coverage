@@ -456,18 +456,18 @@ install_sysreqs <- function(pkgdir) {
 #' TRUE)) say about a run: list(status, fail_reason), or NULL when there are
 #' none. One that names a test's output file is a failing test. One that names
 #' none is a trace covr could not read, so the coverage is incomplete and the
-#' run is covr's error, to be tried again.
+#' run is covr's error, to be tried again, whether or not a test failed too.
 .covr_failure <- function(warnings) {
   if (length(warnings) == 0L) return(NULL)
-  failed <- Filter(function(w) !is.null(w$file), warnings)
-  if (length(failed) == 0L) {
+  unread <- Filter(function(w) is.null(w$file), warnings)
+  if (length(unread)) {
     return(list(status = "covr_error",
-                fail_reason = substr(.valid_text(conditionMessage(warnings[[1L]])), 1L, 300L)))
+                fail_reason = substr(.valid_text(conditionMessage(unread[[1L]])), 1L, 300L)))
   }
   # covr looks for files whose name ends in "fail", so a package whose own name
   # does gives a second match besides the test's .Rout.fail.
-  is_output <- vapply(failed, function(w) grepl("[.]fail$", w$file), logical(1))
-  w <- if (any(is_output)) failed[[which(is_output)[1L]]] else failed[[1L]]
+  is_output <- vapply(warnings, function(w) grepl("[.]fail$", w$file), logical(1))
+  w <- if (any(is_output)) warnings[[which(is_output)[1L]]] else warnings[[1L]]
   list(status = "test_error", fail_reason = .failure_reason(w))
 }
 
