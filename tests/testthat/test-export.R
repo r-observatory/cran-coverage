@@ -131,6 +131,21 @@ test_that("a version that lost its coverage keeps no old file or function rows",
   expect_equal(summary_row_count(out), 2L)
 })
 
+test_that("file and function rows a shard holds without their summary are not merged", {
+  out <- cov_db("a", "1", "3.6.5", files = "R/old.R")
+  shard <- cov_db(c("a", "b"), c("1", "1"), "4.1.0", files = "R/new.R")
+  con <- open_db(shard)
+  DBI::dbExecute(con, "DELETE FROM coverage_summary WHERE package = 'a'")
+  DBI::dbDisconnect(con)
+  merge_shards(shard, out)
+  con <- open_db(out); on.exit(DBI::dbDisconnect(con))
+  for (tbl in c("coverage_file", "coverage_function")) {
+    expect_equal(DBI::dbGetQuery(con, sprintf("SELECT file FROM %s WHERE package = 'a'", tbl))$file, "R/old.R")
+  }
+  expect_equal(DBI::dbGetQuery(con, "SELECT covr_version FROM coverage_summary WHERE package = 'a'")$covr_version, "3.6.5")
+  expect_equal(summary_row_count(out), 2L)
+})
+
 test_that("a shard that cannot be merged leaves the database as it was", {
   out <- cov_db("a", "1", "3.6.5", files = "R/x.R")
   bad <- cov_db("a", "1", "4.1.0", files = "R/x.R")
