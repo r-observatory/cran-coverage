@@ -22,16 +22,14 @@ env:
   PUBLIC_TAG: current
   # A hidden prerelease holding the pipeline's internal state (per-runner shard
   # databases and raw covr objects), so the public release stays clean.
-  INTERNAL_TAG: internal
+  INTERNAL_TAG: internal-covr4
   # The merge job's packages come from the snapshot the collect legs use. Bump
   # the date deliberately, in step with the pinned image digest, in both places.
   # test.yml runs on the same pair and fails when they disagree. A snapshot
-  # that brings covr 4 changes the expression counts: covr 4 counts an if's
-  # condition and each branch apart (test-coverage-extract.R's fixture goes
-  # from 2 expressions to 5), so expression coverage is not comparable across
-  # that bump. Line coverage is unchanged.
+  # that brings a new major version of covr can change every figure: measure a
+  # copy first and compare the two with scripts/compare_covr.R.
   PACKAGE_SOURCE: ppm
-  PPM_SNAPSHOT: "2026-07-01"
+  PPM_SNAPSHOT: "2026-12-12"
 jobs:
   # GitHub has been starting this schedule many hours late, so the
   # observe.rstats.dev origin also starts it on time, with workflow_dispatch
@@ -124,23 +122,23 @@ jobs:
             --title "CRAN Coverage (rolling)" \
             --notes "Latest-version test coverage for CRAN packages." --latest || exit 1
           ensure_release "$INTERNAL_TAG" --target "$GITHUB_SHA" \
-            --title "CRAN Coverage (internal state)" \
+            --title "CRAN Coverage (internal state, covr 4)" \
             --notes "Per-runner shard databases and raw covr objects. Pipeline internals; not for direct use. Consumers should read cran-coverage.db on the 'current' release." \
             --prerelease || exit 1
 
   collect:
     needs: bootstrap
     # The image and the snapshot move together, here and in the merge job below.
-    # This image is rocker/r2u:noble with R 4.6.1. Changing the number of legs
+    # This image is rocker/r2u:noble with R 4.6.2. Changing the number of legs
     # re-splits the package names; a leg with no shard database of its own
     # resumes from the canonical one.
     uses: ./.github/workflows/collect.yml
     with:
-      image: rocker/r2u:noble@sha256:816279dd028627eef4c06416a25fb47f8943bab5f505f81510db55d5386667c5
-      snapshot: "2026-07-01"
-      internal_tag: internal
+      image: rocker/r2u:noble@sha256:cba79a1ae43bc489581624a88d70944e33038b7997c6d58776fc41073c275360
+      snapshot: "2026-12-12"
+      internal_tag: internal-covr4
       public_tag: current
-      indexes: "[0, 1, 2, 3]"
+      indexes: "[0, 1, 2, 3, 4, 5, 6, 7]"
       time_budget_seconds: ${{ inputs.time_budget_seconds || '18000' }}
 
   # Fold the per-runner shard databases (from the internal prerelease) into the
@@ -154,7 +152,7 @@ jobs:
     if: ${{ always() && needs.guard.outputs.proceed != 'false' }}
     runs-on: ubuntu-latest
     # Pinned by digest, paired with PPM_SNAPSHOT (see the top-level env).
-    container: rocker/r2u:noble@sha256:816279dd028627eef4c06416a25fb47f8943bab5f505f81510db55d5386667c5
+    container: rocker/r2u:noble@sha256:cba79a1ae43bc489581624a88d70944e33038b7997c6d58776fc41073c275360
     env:
       GH_REPO: ${{ github.repository }}
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -311,7 +309,7 @@ jobs:
               "",
               sprintf("R %s | covr %s | updated %s UTC.", top(cs$r_version), top(cs$covr_version), format(Sys.time(), "%Y-%m-%d %H:%M", tz = "UTC")),
               "",
-              "Assets: `cran-coverage.db` (SQLite) and `manifest.json`. Raw covr objects and per-runner shard state live on the `internal` prerelease."
+              "Assets: `cran-coverage.db` (SQLite) and `manifest.json`. Raw covr objects and per-runner shard state live on the `internal-covr4` prerelease."
             )
             writeLines(notes, "notes.md")
             man <- list(processed = total,

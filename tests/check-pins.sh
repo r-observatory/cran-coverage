@@ -1,15 +1,14 @@
 #!/usr/bin/env bash
-# Every workflow that measures names one image and one PPM snapshot, and that
-# pair is one test.yml tests on. Run from the repository root.
+# Every workflow that measures names one image and one PPM snapshot, the pair
+# test.yml tests on. Run from the repository root.
 set -uo pipefail
 cd "${1:-.github/workflows}" || exit 1
 image='rocker/r2u:noble@sha256:[0-9a-f]{64}'
 tested=$(awk '
-  /^ +image: rocker/ { image = $2 }
-  /^ +snapshot: "/   { gsub(/"/, "", $2); print image, $2 }' test.yml)
+  /^ +image: rocker/     { image = $2 }
+  /^ +PPM_SNAPSHOT: "/ { gsub(/"/, "", $2); print image, $2 }' test.yml)
 status=0
-for f in update.yml recompute.yml; do
-  [ -f "$f" ] || continue
+for f in update.yml; do
   images=$(grep -oE "$image" "$f" | sort -u)
   snapshots=$(grep -oE '(PPM_SNAPSHOT|snapshot): "[0-9a-z-]+"' "$f" | grep -oE '"[^"]+"' | tr -d '"' | sort -u)
   if [ "$(printf '%s\n' "$images" | grep -c .)" -ne 1 ] || [ "$(printf '%s\n' "$snapshots" | grep -c .)" -ne 1 ]; then

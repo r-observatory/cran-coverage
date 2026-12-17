@@ -3,9 +3,7 @@ name: PPM Snapshot Check
 # real coverage path with dependencies pulled from the snapshot on a
 # dependency-heavy probe set, to confirm binaries install cleanly (no ABI
 # drift), covr works, and results look right. Dispatch it with a new image and
-# date before moving a workflow's pins. With branch_check it measures 50 popular
-# packages with branch coverage off, on and off instead, and fails if recording
-# branches moves a line figure. Does not touch the production releases.
+# date before moving update.yml's pins. Does not touch the production releases.
 on:
   workflow_dispatch:
     inputs:
@@ -15,10 +13,6 @@ on:
       image:
         description: "Image to run in, by digest"
         default: "rocker/r2u:noble@sha256:cba79a1ae43bc489581624a88d70944e33038b7997c6d58776fc41073c275360"
-      branch_check:
-        description: "Check that branch coverage moves no line figure"
-        type: boolean
-        default: false
 permissions:
   contents: read
 jobs:
@@ -63,17 +57,7 @@ jobs:
             if (!all(ok)) { cat("FAIL: a toolchain package did not load\n"); quit(status = 1) }
             cat("all toolchain packages load cleanly -- no ABI errors\n")
           '
-      - name: Compare line figures with branch coverage off and on
-        if: inputs.branch_check
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          gh release download current --pattern cran-coverage.db --dir canon
-          Rscript scripts/branch_check.R canon/cran-coverage.db
       - name: Run coverage on a probe set via PPM
-        if: ${{ !inputs.branch_check }}
         run: |
           set -euo pipefail
           Rscript -e '

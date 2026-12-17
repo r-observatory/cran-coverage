@@ -574,14 +574,16 @@ gh_release_downloader <- function(tag) {
 #'
 #' The file and function rows go in one statement per table: neither table has
 #' an index, so deleting them one package version at a time would read the whole
-#' table each time. Call it inside a transaction.
+#' table each time. Call it inside a transaction. A file or function row whose
+#' version has no summary row is left out: it would replace the stored rows of a
+#' version measured by another covr, under that version's old summary.
 #'
 #' @param con,summary_df,file_df,func_df As in upsert_coverage.
 replace_versions <- function(con, summary_df, file_df, func_df) {
-  children <- list(coverage_file = file_df, coverage_function = func_df)
-  keys <- unique(do.call(rbind, lapply(
-    c(list(summary_df), unname(children)),
-    function(d) if (!is.null(d)) d[c("package", "version")])))
+  keys <- unique(summary_df[c("package", "version")])
+  key  <- function(d) paste(d$package, d$version, sep = "\x1f")
+  own  <- function(d) if (!is.null(d)) d[key(d) %in% key(keys), , drop = FALSE]
+  children <- list(coverage_file = own(file_df), coverage_function = own(func_df))
   DBI::dbExecute(con, "CREATE TEMP TABLE IF NOT EXISTS replaced (
     package TEXT, version TEXT, PRIMARY KEY (package, version)) WITHOUT ROWID")
   DBI::dbExecute(con, "DELETE FROM temp.replaced")

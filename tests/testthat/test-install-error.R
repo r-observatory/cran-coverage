@@ -25,3 +25,26 @@ test_that(".is_build_failure feeds the detailed reason (integration)", {
   # the reason is no longer only the generic covr message
   expect_true(nchar(res$summary$fail_reason) > nchar("Package installation did not succeed."))
 })
+
+test_that("a build failure's reason ends with the error, under either covr", {
+  # covr 3 says only this; the error comes from installing again.
+  expect_identical(.build_fail_reason("Package installation did not succeed.",
+                                      "ERROR: compilation failed for package 'x'"),
+                   "Package installation did not succeed. ERROR: compilation failed for package 'x'")
+  # covr 4 adds R CMD INSTALL's whole output, which would fill the 300
+  # characters kept before the error is reached.
+  log <- paste(c("Can't install fru.", "* installing *source* package 'fru' ...",
+                 rep("** using non-staged installation", 12),
+                 "The 'cargo' command was not found on the PATH.",
+                 "ERROR: configuration failed for package 'fru'"), collapse = "\n")
+  expect_identical(.build_fail_reason(log, "ERROR: configuration failed for package 'fru'"),
+                   "Can't install fru. ERROR: configuration failed for package 'fru'")
+  # When installing again says nothing, the end of covr's own output does.
+  got <- .build_fail_reason(log, "")
+  expect_match(got, "^Can't install fru\\. ")
+  expect_match(got, "ERROR: configuration failed for package 'fru'$")
+  expect_lte(nchar(got), 300L)
+  # The compiler's own output can carry a byte that is not valid UTF-8.
+  odd <- rawToChar(as.raw(c(0x45, 0x52, 0x52, 0xe9)))
+  expect_identical(.build_fail_reason("Can't install x.", odd), "Can't install x. ERR<e9>")
+})

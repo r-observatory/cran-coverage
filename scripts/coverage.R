@@ -98,12 +98,11 @@ use_ppm_source <- function(snapshot = PPM_SNAPSHOT) {
   tl[!.is_compiled_file(tl$filename), , drop = FALSE]
 }
 
-#' A per-line tally with each physical line once. covr 4's tally has a row for
+#' A per-line tally with each physical line once. covr's tally has a row for
 #' every function on a line, while its own percentages count the line once, with
-#' the smallest count of its functions. covr 3 counts the rows as they are, so
-#' its tally is returned unchanged and line_pct matches the counts under both.
+#' the smallest count of its functions, so line_pct matches these counts.
 .physical_lines <- function(tl) {
-  if (covr_major() < 4L || nrow(tl) == 0L) return(tl)
+  if (nrow(tl) == 0L) return(tl)
   stats::aggregate(value ~ filename + line, tl, min)
 }
 
@@ -119,7 +118,7 @@ summarise_coverage <- function(cov) {
   tl <- .physical_lines(.r_line_tally(cov))
   lines_covered <- sum(tl$value > 0)
 
-  out <- data.frame(
+  data.frame(
     line_pct               = tryCatch(round(covr::percent_coverage(cov, by = "line"), 4),
                                       error = function(e) pct(df)),
     expr_pct               = tryCatch(round(covr::percent_coverage(cov, by = "expression"), 4),
@@ -135,18 +134,6 @@ summarise_coverage <- function(cov) {
     compiled_lines_covered = sum(cc$covered),
     stringsAsFactors = FALSE
   )
-  if (covr_major() >= 4L && isTRUE(getOption("covr.branch_coverage"))) {
-    out <- cbind(out, branch_counts(cov))
-  }
-  out
-}
-
-#' Branches of if and switch() in the R code, and how many the tests took: one
-#' row. Only for coverage measured by covr 4 with covr.branch_coverage on.
-branch_counts <- function(cov) {
-  taken <- covr::tally_coverage(cov, by = "branch")$value > 0
-  data.frame(branch_pct = if (length(taken)) round(100 * mean(taken), 4) else NA_real_,
-             branches_total = length(taken), branches_covered = sum(taken))
 }
 
 #' Per-file coverage. True physical line counts (see .r_line_tally): a line
@@ -172,9 +159,8 @@ file_coverage <- function(cov) {
 #' Per-function coverage. Joined on (file, label) using the `functions`
 #' column from the same per-line tally (see .r_line_tally), so line counts
 #' here agree with file_coverage and summarise_coverage, except that a line two
-#' functions share counts for both. covr 3 labels S4 methods by signature and
-#' covr 4 by generic and signature; R6/RC methods go by bare name. We keep the label
-#' verbatim and also carry the file so downstream reconciliation with the
+#' functions share counts for both. S4 methods are labelled by generic and
+#' signature; R6/RC methods go by bare name. We keep the label verbatim and also carry the file so downstream reconciliation with the
 #' analyzer is possible, and we never assume a 1:1 name match.
 function_coverage <- function(cov) {
   tl <- .r_line_tally(cov)
@@ -242,13 +228,30 @@ function_coverage <- function(cov) {
 }
 
 #' Whether a covr error message is a build/install failure (persistent, the
-#' target would not compile/install) rather than a covr-internal error. covr 3
-#' raises the literal "Package installation did not succeed."; covr 4 raises
-#' "Can't install <pkg>." followed by R CMD INSTALL's output. Both are bucketed
-#' as build_fail so the honest breakdown is accurate.
+#' target would not compile/install) rather than a covr-internal error. covr
+#' raises "Can't install <pkg>." followed by R CMD INSTALL's output.
 .is_build_failure <- function(msg) {
   grepl("compilation failed|non-zero exit|installation did not succeed|^can.t install ",
         msg, ignore.case = TRUE)
+}
+
+#' Why a package failed to install, in at most `max_chars`: covr's first line,
+#' then the error lines from installing it again (`detail`). covr 4's message
+#' goes on with R CMD INSTALL's whole output, which would fill the room before
+#' the error is reached, so that is used only when `detail` is empty, from its
+#' end.
+.build_fail_reason <- function(msg, detail, max_chars = 300L) {
+  lines <- strsplit(msg, "\n", fixed = FALSE)[[1L]]
+  first <- lines[1L]
+  detail <- .valid_text(detail)
+  rest  <- if (nzchar(detail)) detail else {
+    out <- trimws(lines[-1L])
+    out <- out[nzchar(out)]
+    room <- max_chars - nchar(first) - 1L
+    keep <- out[rev(cumsum(rev(nchar(out) + 3L))) - 3L <= room]
+    paste(keep, collapse = " | ")
+  }
+  substr(if (nzchar(rest)) paste(first, rest) else first, 1L, max_chars)
 }
 
 #' On a build failure, run a plain R CMD INSTALL of the target to capture the
@@ -415,59 +418,23 @@ install_sysreqs <- function(pkgdir) {
   invisible(todo)
 }
 
-#' covr's package_coverage() installs the package with tracing hooks and then
-#' runs `tools::testInstalledPackage(..., types = "tests")`. When a test file
-#' fails or errors, that returns a non-zero result and covr calls its internal
-#' `show_failures()`, which raises a condition classed "covr_error" whose
-#' message is the tail of the failing Rout file. That is a genuine R error
-#' (caught by tryCatch(error =)), not a warning: a package with failing tests
-#' does NOT come back from package_coverage() as a normal return value, so
-#' treating "no R error" as "tests passed" silently misreports failing suites
-#' as ok. Confirmed empirically with a fixture package whose test asserts a
-#' wrong value: package_coverage() throws, and
-#' `inherits(e, "covr_error")` is TRUE, versus a plain "simpleError" for a
-#' genuine build/install failure (for example a source file that fails to
-#' parse).
-#'
-#' The coverage trace files that back the line/function counts are written
-#' to `install_path` before `show_failures()` is reached, so if
-#' package_coverage() is called with `clean = FALSE` and an install_path we
-#' control, those trace files are still on disk after the error propagates.
-#' `.recover_partial_coverage()` rebuilds a coverage object from them and
-#' immediately derives every summary (summary row, file table, function
-#' table, raw serialization) from that same object, all inside one tryCatch.
-#' Reconstruction and summarization are kept atomic on purpose: if a future
-#' covr version keeps these internal function names but changes the shape of
-#' the object they return, we want a single NULL result (which the caller
-#' turns into an explicit NA), not a reconstruction that "succeeds" and then
-#' an uncaught error out of summarise_coverage/file_coverage/function_coverage
-#' further down.
-.recover_partial_coverage <- function(pkgdir, install_path, package, version) {
-  tryCatch({
-    trace_files <- list.files(install_path, pattern = "^covr_trace_",
-                              full.names = TRUE, recursive = TRUE)
-    if (length(trace_files) == 0L) return(NULL)
-    merged <- covr:::merge_coverage(trace_files)
-    pkg    <- covr:::as_package(pkgdir)
-    cov    <- covr:::as_coverage(merged, package = pkg, root = pkgdir)
-    cov    <- covr:::exclude(cov, line_exclusions = c("src/RcppExports.cpp",
-                    "R/RcppExports.R", "src/cpp11.cpp", "R/cpp11.R"),
-                   path = pkgdir)
-    list(
-      summary = summarise_coverage(cov),
-      file    = .tag_pv(file_coverage(cov), package, version),
-      func    = .tag_pv(function_coverage(cov), package, version),
-      raw     = serialize(cov, connection = NULL)
-    )
-  }, error = function(e) NULL)
-}
-
 #' Text from a package's own output, with any byte that is not valid UTF-8 as its
 #' code, such as <e9>: nchar() and substr() stop at one, and the run would lose
 #' its coverage over the wording of its failure.
-.valid_text <- function(x) iconv(x, "UTF-8", "UTF-8", sub = "byte")
+.valid_text <- function(x) {
+  x <- iconv(x, "UTF-8", "UTF-8", sub = "byte")
+  # iconv lets through some runs R rejects, such as a lead byte past U+10FFFF or
+  # an encoded surrogate, so a string R still finds invalid has every byte past
+  # ASCII written as its code.
+  for (i in which(!is.na(x) & !validUTF8(x))) {
+    b <- as.integer(charToRaw(x[i]))
+    x[i] <- paste(ifelse(b < 128L, vapply(b, function(v) rawToChar(as.raw(v)), ""),
+                         sprintf("<%02x>", b)), collapse = "")
+  }
+  x
+}
 
-#' Why a test file failed, from covr 4's condition: the file's name and the last
+#' Why a test file failed, from covr's condition: the file's name and the last
 #' lines of its output. covr's own message opens with the file's full temporary
 #' path, which would fill most of the 300 characters kept.
 .failure_reason <- function(w, max_chars = 300L) {
@@ -485,7 +452,7 @@ install_sysreqs <- function(pkgdir) {
   paste(reason, tail, sep = "\n")
 }
 
-#' What covr 4's covr_warning conditions (package_coverage(allow_failures =
+#' What covr's covr_warning conditions (package_coverage(allow_failures =
 #' TRUE)) say about a run: list(status, fail_reason), or NULL when there are
 #' none. One that names a test's output file is a failing test. One that names
 #' none is a trace covr could not read, so the coverage is incomplete and the
@@ -502,15 +469,6 @@ install_sysreqs <- function(pkgdir) {
   is_output <- vapply(failed, function(w) grepl("[.]fail$", w$file), logical(1))
   w <- if (any(is_output)) failed[[which(is_output)[1L]]] else failed[[1L]]
   list(status = "test_error", fail_reason = .failure_reason(w))
-}
-
-#' Defensive secondary signal: if some covr/testthat combination ever reports
-#' a failed test file as a warning rather than an error (not observed in the
-#' r2u environment this pipeline targets, but cheap to guard against), treat
-#' it the same way as the error path.
-.warn_is_test_failure <- function(msgs) {
-  length(msgs) > 0 &&
-    any(grepl("test.*fail|fail.*test|FAIL\\s+[1-9]", msgs, ignore.case = TRUE))
 }
 
 #' Executed inside a fresh `callr::r()` subprocess (see `run_unit_dir`), so
@@ -532,7 +490,7 @@ install_sysreqs <- function(pkgdir) {
 #'
 #' `mode = "unit"` installs dependencies and runs the tests-type coverage
 #' pass, classifying the result exactly as before (build_fail / covr_error
-#' / test_error with recovered partial coverage / ok), and returns a plain
+#' / test_error with the coverage of what ran / ok), and returns a plain
 #' list that `run_unit_dir` turns into its summary/file/func/raw result
 #' without touching covr internals itself.
 #'
@@ -572,65 +530,36 @@ install_sysreqs <- function(pkgdir) {
 
   failed_soft <- tryCatch(.install_deps(pkgdir), error = function(e) NULL)
 
-  # clean = FALSE and an install_path we control let us recover coverage
-  # traces after a test-failure error (see .recover_partial_coverage above).
-  # We take over the cleanup covr would otherwise have done itself.
+  # covr removes the library it installs into only when all goes well.
   install_path <- tempfile("covr_lib_")
   dir.create(install_path, showWarnings = FALSE)
-  on.exit({
-    unlink(install_path, recursive = TRUE, force = TRUE)
-    try(covr:::clean_objects(pkgdir), silent = TRUE)
-    try(covr:::clean_gcov(pkgdir), silent = TRUE)
-    try(covr:::clean_parse_data(), silent = TRUE)
-  }, add = TRUE)
+  on.exit(unlink(install_path, recursive = TRUE, force = TRUE), add = TRUE)
 
-  # covr 4 returns the coverage of a failing suite itself and reports each
-  # failure as a covr_warning (see .covr_failure). covr 3 throws instead, and
-  # the coverage is rebuilt from its trace files.
-  covr4 <- covr_major() >= 4L
-  if (covr4) options(covr.branch_coverage = BRANCH_COVERAGE)
-  measure <- function() {
-    if (covr4) {
-      covr::package_coverage(pkgdir, type = "tests", quiet = TRUE, clean = TRUE,
-                             install_path = install_path, allow_failures = TRUE)
-    } else {
-      covr::package_coverage(pkgdir, type = "tests", quiet = TRUE,
-                             clean = FALSE, install_path = install_path)
-    }
-  }
-  test_warnings <- character(0)
+  # With allow_failures covr returns the coverage of a failing suite and reports
+  # each failure as a covr_warning (see .covr_failure). Without it covr would
+  # throw, and a failing suite must neither lose its coverage nor pass as ok.
   covr_warnings <- list()
   lost_trace <- FALSE
   cov <- tryCatch(
     withCallingHandlers(
-      measure(),
+      covr::package_coverage(pkgdir, type = "tests", quiet = TRUE, clean = TRUE,
+                             install_path = install_path, allow_failures = TRUE),
       warning = function(w) {
         if (inherits(w, "covr_warning")) {
           covr_warnings[[length(covr_warnings) + 1L]] <<- w
         } else if (inherits(w, "covr_unsaved_trace")) {
           lost_trace <<- TRUE
-        } else {
-          test_warnings <<- c(test_warnings, conditionMessage(w))
         }
         invokeRestart("muffleWarning")
       }
     ),
-    error = function(e) structure(
-      list(msg = .valid_text(conditionMessage(e)), is_test_failure = inherits(e, "covr_error")),
-      class = "cov_err")
+    error = function(e) structure(list(msg = .valid_text(conditionMessage(e))), class = "cov_err")
   )
 
   if (inherits(cov, "cov_err")) {
-    if (isTRUE(cov$is_test_failure)) {
-      recovered <- .recover_partial_coverage(pkgdir, install_path, package, version)
-      return(list(status = "test_error", fail_reason = substr(cov$msg, 1, 300),
-                 summary = recovered$summary, file = recovered$file,
-                 func = recovered$func, raw = recovered$raw))
-    }
     if (.is_build_failure(cov$msg)) {
       detail <- tryCatch(.capture_install_error(pkgdir), error = function(e) "")
-      reason <- if (nzchar(detail)) paste0(cov$msg, " ", detail) else cov$msg
-      return(list(status = "build_fail", fail_reason = substr(reason, 1, 300)))
+      return(list(status = "build_fail", fail_reason = .build_fail_reason(cov$msg, detail)))
     }
     return(list(status = "covr_error", fail_reason = substr(cov$msg, 1, 300)))
   }
@@ -639,10 +568,12 @@ install_sysreqs <- function(pkgdir) {
   if (identical(failure$status, "covr_error")) return(failure)
 
   s   <- summarise_coverage(cov)
-  # A test process that was killed saves no coverage. When that leaves no line
-  # run, 0% is not what the tests cover, so the run has no figure, as under
-  # covr 3, which finds no trace file to rebuild one from.
-  if (!is.null(failure) && lost_trace && isTRUE(s$line_pct == 0)) return(failure)
+  # A failing run that left no R line run has no figure when it was killed (its
+  # test process saved no coverage) or when compiled lines ran: loading the
+  # package runs those, at install and when a test loads it, so the figure would
+  # not be what the tests cover. Otherwise it is 0%, as under covr 3.
+  if (!is.null(failure) && isTRUE(s$lines_covered == 0) &&
+      (lost_trace || isTRUE(s$compiled_lines_covered > 0))) return(failure)
   fcv <- .tag_pv(file_coverage(cov), package, version)
   fnv <- .tag_pv(function_coverage(cov), package, version)
   raw <- serialize(cov, connection = NULL)
@@ -650,13 +581,6 @@ install_sysreqs <- function(pkgdir) {
   if (!is.null(failure)) {
     return(c(failure, list(summary = s, file = fcv, func = fnv, raw = raw)))
   }
-  if (!covr4 && .warn_is_test_failure(test_warnings)) {
-    bad <- test_warnings[grepl("test.*fail|fail.*test|FAIL\\s+[1-9]",
-                               test_warnings, ignore.case = TRUE)]
-    return(list(status = "test_error", fail_reason = substr(bad[1], 1, 300),
-               summary = s, file = fcv, func = fnv, raw = raw))
-  }
-
   list(status = "ok", summary = s, file = fcv, func = fnv, raw = raw,
       suggests_failed = if (length(failed_soft)) paste(failed_soft, collapse = ",")
                         else NA_character_)

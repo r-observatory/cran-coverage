@@ -5,27 +5,14 @@ on:
   pull_request:
 jobs:
   test:
-    name: ${{ matrix.covr }}
     runs-on: ubuntu-latest
-    # The R and the packages the collect legs run: each workflow's pinned image
-    # and its PPM snapshot. update.yml measures with covr 3 and recompute.yml
-    # with covr 4, and the two count expressions, lines and failures
-    # differently, so the scripts are tested on both. The first step checks
-    # that every pair the workflows name is one of these.
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - covr: covr 3
-            image: rocker/r2u:noble@sha256:816279dd028627eef4c06416a25fb47f8943bab5f505f81510db55d5386667c5
-            snapshot: "2026-07-01"
-          - covr: covr 4
-            image: rocker/r2u:noble@sha256:cba79a1ae43bc489581624a88d70944e33038b7997c6d58776fc41073c275360
-            snapshot: "2026-12-12"
-    container: ${{ matrix.image }}
+    # The R and the packages the collect legs run: update.yml's pinned image and
+    # its PPM snapshot. The first step checks that they are the same.
+    container:
+      image: rocker/r2u:noble@sha256:cba79a1ae43bc489581624a88d70944e33038b7997c6d58776fc41073c275360
     env:
       PACKAGE_SOURCE: ppm
-      PPM_SNAPSHOT: ${{ matrix.snapshot }}
+      PPM_SNAPSHOT: "2026-12-12"
     defaults:
       run:
         shell: bash
@@ -33,7 +20,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Same images and snapshots as the workflows that measure
+      - name: Same image and snapshot as update.yml
         run: bash tests/check-pins.sh
       - name: System tools + R packages from the PPM snapshot
         run: |
@@ -54,10 +41,6 @@ jobs:
             print(n)
             if (any(n == 0L)) { cat("FAIL: a package repository is empty\n"); quit(status = 1) }
             cat("covr", as.character(packageVersion("covr")), "\n")
-            want <- as.integer(sub("covr ", "", Sys.getenv("WANT_COVR")))
-            if (covr_major() != want) { cat("FAIL: this job is for covr", want, "\n"); quit(status = 1) }
           '
-        env:
-          WANT_COVR: ${{ matrix.covr }}
       - name: Run unit tests
         run: Rscript tests/testthat.R

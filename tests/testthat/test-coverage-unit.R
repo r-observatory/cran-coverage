@@ -53,7 +53,6 @@ test_that("run_unit_dir classifies a hanging test suite as timeout, killed near 
 })
 
 test_that("a failing suite keeps its coverage and says which test failed", {
-  skip_if(covr_major() < 4L)
   res <- run_unit_dir("covfail", "1.0", make_failing_pkg())
   expect_identical(res$summary$covr_status, "test_error")
   expect_equal(res$summary$line_pct, 100)
@@ -72,6 +71,17 @@ test_that("a byte that is not valid UTF-8 in a test's output is kept as its code
   expect_identical(.covr_failure(list(unreadable))$fail_reason, "bad trace caf<e9>")
 })
 
+test_that("bytes R rejects are kept as codes, even where iconv lets them through", {
+  # CopernicusDataspace 0.0.5 prints binary data: a lead byte past U+10FFFF and
+  # an encoded surrogate, which iconv passes and trimws() stops at.
+  odd <- rawToChar(as.raw(c(0x4c, 0xf7, 0xa4, 0x94, 0x80, 0x20, 0xed, 0xaa, 0xb2, 0x21)))
+  w <- list(file = "/tmp/x/testthat.Rout.fail", output = c(odd, "Execution halted"))
+  expect_identical(.failure_reason(w),
+                   "Failure in `testthat.Rout.fail`\nL<f7><a4><94><80> <ed><aa><b2>!\nExecution halted")
+  expect_true(all(validUTF8(.valid_text(c(odd, "caf\u00e9", NA)))))
+  expect_identical(.valid_text(c("caf\u00e9", NA)), c("caf\u00e9", NA))
+})
+
 test_that(".failure_reason keeps whole lines from the end, within the limit", {
   w <- list(file = "/tmp/covr_lib_1/pkg/pkg-tests/testthat.Rout.fail",
             output = c(strrep("x", 400), "second", "last"))
@@ -83,7 +93,7 @@ test_that(".failure_reason keeps whole lines from the end, within the limit", {
   expect_identical(.failure_reason(none), "Failure in `a.Rout.fail`")
 })
 
-test_that("covr 4's warnings are sorted into failing tests and covr's own trouble", {
+test_that("covr's warnings are sorted into failing tests and covr's own trouble", {
   warn <- function(file, msg = "m") structure(
     list(message = msg, call = NULL, file = file, output = "last line"),
     class = c("covr_warning", "warning", "condition"))
@@ -106,4 +116,39 @@ test_that("a test process that is killed leaves no figure, not a false 0%", {
   expect_equal(r$summary$covr_status, "test_error")
   expect_true(is.null(r$summary$line_pct) || is.na(r$summary$line_pct))
   expect_null(r$file); expect_null(r$func); expect_null(r$raw)
+})
+
+test_that("nor does one whose package ran compiled code when it was installed", {
+  res <- run_unit_dir("covkill", "1.0", make_killed_pkg(compiled = TRUE))
+  expect_identical(res$summary$covr_status, "test_error")
+  expect_true(is.na(res$summary$line_pct))
+  expect_null(res$raw)
+})
+
+test_that("a failing suite whose only run lines are compiled ones loading the package has no figure", {
+  res <- run_unit_dir("covload", "1.0", make_onload_fail_pkg(compiled = TRUE))
+  expect_identical(res$summary$covr_status, "test_error")
+  expect_true(is.na(res$summary$line_pct))
+  expect_null(res$raw)
+})
+
+test_that("a failing suite that ran no line at all keeps its 0%", {
+  res <- run_unit_dir("covload", "1.0", make_onload_fail_pkg())
+  expect_identical(res$summary$covr_status, "test_error")
+  expect_identical(res$summary$line_pct, 0)
+})
+
+test_that("a condition's error call still names the package's own function", {
+  # covr can record the branches taken (covr.branch_coverage), and then evaluates
+  # each condition inside covr:::branch(), so an error raised there names that as
+  # its caller. rlang 1.3.0's tests check the name and fail. So it stays off.
+  pkg <- make_fixture_pkg()
+  cat("check <- function(x) stop(simpleError('bad', sys.call(-1)))",
+      "outer <- function(x) if (check(x)) 1 else 2", "",
+      file = file.path(pkg, "R", "check.R"), sep = "\n")
+  writeLines(c("test_that(\"call\", {",
+               "  e <- tryCatch(covfix:::outer(1), error = identity)",
+               "  expect_identical(conditionCall(e)[[1]], quote(covfix:::outer))",
+               "})"), file.path(pkg, "tests", "testthat", "test-call.R"))
+  expect_identical(run_unit_dir("covfix", "1.0", pkg)$summary$covr_status, "ok")
 })

@@ -106,15 +106,43 @@ child_rows <- function(path, package, version) {
     params = list(package, version))$n), 1L, USE.NAMES = FALSE)
 }
 
+# A package whose .onLoad fails in the test process, so no R line of it runs
+# there; with `compiled`, loading it (at install and in the tests) runs a C line.
+make_onload_fail_pkg <- function(compiled = FALSE) {
+  d <- tempfile("covload_"); dir.create(file.path(d, "R"), recursive = TRUE)
+  dir.create(file.path(d, "tests"))
+  writeLines(c("Package: covload", "Version: 1.0", "Title: t", "Description: t.",
+               "License: MIT"), file.path(d, "DESCRIPTION"))
+  writeLines(c(if (compiled) "useDynLib(covload)", "export(add)"), file.path(d, "NAMESPACE"))
+  writeLines(c("add <- function(a, b) a + b",
+               ".onLoad <- function(lib, pkg) if (nzchar(Sys.getenv('COVLOAD_FAIL'))) stop('boom')"),
+             file.path(d, "R", "f.R"))
+  if (compiled) {
+    dir.create(file.path(d, "src"))
+    writeLines(c("#include <R_ext/Rdynload.h>", "void R_init_covload(DllInfo *dll) {",
+                 "  R_useDynamicSymbols(dll, TRUE);", "}"), file.path(d, "src", "init.c"))
+  }
+  writeLines(c("Sys.setenv(COVLOAD_FAIL = '1')", "library(covload)", "add(1, 2)"),
+             file.path(d, "tests", "run.R"))
+  d
+}
+
 #' A package whose only test runs its code, then is killed before R exits, so
 #' covr never gets the coverage.
-make_killed_pkg <- function() {
+make_killed_pkg <- function(compiled = FALSE) {
   d <- tempfile("covkill_"); dir.create(file.path(d, "R"), recursive = TRUE)
   dir.create(file.path(d, "tests"))
   writeLines(c("Package: covkill", "Version: 1.0", "Title: t", "Description: t.",
                "License: MIT"), file.path(d, "DESCRIPTION"))
   writeLines("export(add)", file.path(d, "NAMESPACE"))
   writeLines("add <- function(a, b) a + b", file.path(d, "R", "f.R"))
+  if (compiled) {     # installing it loads it, which runs the C line below
+    dir.create(file.path(d, "src"))
+    writeLines("useDynLib(covkill)", file.path(d, "NAMESPACE"))
+    cat("export(add)\n", file = file.path(d, "NAMESPACE"), append = TRUE)
+    writeLines(c("#include <R_ext/Rdynload.h>", "void R_init_covkill(DllInfo *dll) {",
+                 "  R_useDynamicSymbols(dll, TRUE);", "}"), file.path(d, "src", "init.c"))
+  }
   writeLines("library(covkill); add(1, 2); tools::pskill(Sys.getpid(), 9L)",
              file.path(d, "tests", "run.R"))
   d

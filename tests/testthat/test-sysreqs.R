@@ -5,7 +5,7 @@ test_that(".is_build_failure buckets install/compile failures, not covr errors",
   expect_true(.is_build_failure("Package installation did not succeed."))
   expect_true(.is_build_failure("compilation failed for package 'x'"))
   expect_true(.is_build_failure("system command 'R' failed, non-zero exit status"))
-  # covr 4 raises "Can't install <pkg>." followed by R CMD INSTALL's own output.
+  # covr raises "Can't install <pkg>." followed by R CMD INSTALL's own output.
   expect_true(.is_build_failure(paste0(
     "Can't install covbroken.\n* installing *source* package 'covbroken' ...\n",
     "** R\nError in parse(outFile) : 1:12: unexpected end of input")))
