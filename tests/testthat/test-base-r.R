@@ -116,3 +116,82 @@ test_that("a step with no exit code stops the run", {
   expect_error(base_r_check_steps(c(build = 0L, instrument = 0L, examples = 0L, tests = 0L, collect = NA)), "collect")
   expect_error(base_r_check_steps(c(build = 0L, instrument = 0L, examples = 0L, tests = 0L)), "collect")
 })
+
+test_that("a release is due until every base package has its row with the covr in use", {
+  p <- withr::local_tempfile(fileext = ".db")
+  expect_true(base_r_due(p, "4.6.2", "4.1.0"))                                   # no shard yet
+  shard <- shard_with(data.frame(package = BASE_R_PACKAGES, version = "4.6.2", covr_version = "4.1.0", catalogue = "r"))
+  expect_false(base_r_due(shard, "4.6.2", "4.1.0"))
+  expect_true(base_r_due(shard, "4.7.0", "4.1.0"))                               # a new R
+  expect_true(base_r_due(shard, "4.6.2", "4.2.0"))                               # a new covr
+  expect_error(base_r_due(shard, NA_character_, "4.1.0"), "R version")
+})
+
+test_that("a shard missing one base package, or one that can't be read, is due", {
+  shard <- shard_with(data.frame(package = setdiff(BASE_R_PACKAGES, "tcltk"), version = "4.6.2",
+                                 covr_version = "4.1.0", catalogue = "r"))
+  expect_true(base_r_due(shard, "4.6.2", "4.1.0"))
+  junk <- withr::local_tempfile(fileext = ".db")
+  writeLines("not a database", junk)
+  expect_true(base_r_due(junk, "4.6.2", "4.1.0"))
+  expect_error(base_r_due(shard, "4.6.2", ""), "covr version")
+})
+
+test_that("a run's R code and compiled code make one coverage object of R's sources", {
+  root <- withr::local_tempdir()
+  fake <- fake_base_r(root, r = list("src/library/stats/R/a.R" = c("f <- function(x) {", "  x + 1", "}")),
+                      tests = "f(1)", examples = "1")
+  dir.create(file.path(root, "src/library/stats/src"), recursive = TRUE)
+  c_file <- file.path(root, "src/library/stats/src/a.c")
+  writeLines(c("int x;", "int y;"), c_file)
+  compiled <- structure(unclass(covr:::line_coverages(c_file, data.frame(line = 1:2), c(1, 0), c("f_c", "f_c"))),
+                        class = "coverage")
+  both <- base_r_combine(fake$tests, compiled, root)
+  expect_s3_class(both, "coverage")
+  expect_identical(attr(both, "root"), root)
+  expect_length(both, length(fake$tests) + length(compiled))
+  stats <- summarise_coverage(base_r_split(both)$by_package$stats)
+  expect_equal(stats$compiled_line_pct, 50)
+})
+
+test_that("the collect step writes the rows, the unowned files, the summary and each run's coverage", {
+  withr::local_envvar(BASE_R_RUN_SECONDS = "3600")
+  root <- withr::local_tempdir(); build <- withr::local_tempdir(); traces <- withr::local_tempdir()
+  out_dir <- withr::local_tempdir()
+  fake <- fake_base_r(root, r = list("src/library/stats/R/a.R" = c("f <- function(x) {", "  x + 1", "}")),
+                      tests = "f(1)", examples = "1",
+                      compiled = list("src/modules/lapack/Lapack.c" = list(examples = 1, tests = 1)))
+  empty <- structure(list(), class = "coverage")
+  saveRDS(empty, file.path(traces, "examples-compiled.rds"))
+  info <- list(packages = setdiff(BASE_R_PACKAGES, c("datasets", "tcltk")), excluded = list(stats = "pbinom"),
+               no_srcref = character(), uncompiled = character())
+  saveRDS(info, file.path(out_dir, "info.rds"))
+  dir.create(file.path(build, "tests", "Examples"), recursive = TRUE)
+  file.create(file.path(build, "tests", "Examples", "utils-Ex.Rout.fail"))
+  out <- file.path(out_dir, "base-r.rds")
+
+  base_r_run(c("collect", root, build, traces, file.path(out_dir, "info.rds"), out),
+             code_coverage = function(trace_dir, source_dir) fake[[basename(trace_dir)]],
+             compiled_coverage = function(build_dir, source_dir) empty)
+
+  got <- readRDS(out)
+  expect_named(got, c("rows", "unowned", "summary_md"))
+  s <- got$rows$summary
+  status <- stats::setNames(s$covr_status, s$package)
+  expect_identical(s$package, BASE_R_PACKAGES)
+  expect_identical(unname(status[c("stats", "utils", "tcltk", "datasets")]), c("ok", "test_error", "covr_error", "ok"))
+  expect_equal(s$line_pct[s$package == "stats"], 100)
+  expect_identical(unique(s$version), as.character(getRversion()))
+  expect_identical(unique(s$run_seconds), 3600)
+  expect_identical(got$unowned, "src/modules/lapack/Lapack.c")
+  expect_true(any(grepl("src/modules/lapack/Lapack.c", got$summary_md, fixed = TRUE)))
+  expect_true(all(file.exists(file.path(out_dir, c("coverage-examples.rds", "coverage-tests.rds")))))
+})
+
+test_that("the compiled step saves what covr reads of the run that just ended", {
+  out <- withr::local_tempfile(fileext = ".rds")
+  base_r_run(c("compiled", "/r/src", "/r/build", out),
+             compiled_coverage = function(build_dir, source_dir) list(build = build_dir, source = source_dir))
+  expect_identical(readRDS(out), list(build = "/r/build", source = "/r/src"))
+  expect_error(base_r_run("collect"), "usage")
+})

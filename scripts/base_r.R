@@ -162,3 +162,71 @@ base_r_summary <- function(rows, failures, unowned, info) {
     if (length(shown)) c("", paste0("- `", shown, "`"), if (length(unowned) > 20L) "- ..."),
     "", sprintf("Files covr could not compile with coverage: %d.", length(info$uncompiled)))
 }
+
+#' Whether R's release `r_version` is still to be measured with covr `covr_version`: true when
+#' the base-R shard is missing or can't be read, or lacks a row of any base package at that
+#' version measured by that covr. Measuring the same release twice gives the same answer.
+base_r_due <- function(shard_path, r_version, covr_version) {
+  given <- function(x) length(x) == 1L && !is.na(x) && nzchar(x)
+  if (!given(r_version)) stop("The R version to measure is missing", call. = FALSE)
+  if (!given(covr_version)) stop("The covr version to measure with is missing", call. = FALSE)
+  have <- tryCatch(suppressWarnings({
+    con <- DBI::dbConnect(RSQLite::SQLite(), shard_path, flags = RSQLite::SQLITE_RO)
+    on.exit(DBI::dbDisconnect(con))
+    DBI::dbGetQuery(con, "SELECT package FROM coverage_summary WHERE version = ? AND covr_version = ?",
+                    params = list(r_version, covr_version))$package
+  }), error = function(e) character())
+  !all(BASE_R_PACKAGES %in% have)
+}
+
+#' One run's R code and compiled code as one coverage object of R's sources, rooted where
+#' covr's coverage of the R code is (or at `source_dir`).
+base_r_combine <- function(code, compiled, source_dir) {
+  x <- c(unclass(code), unclass(compiled))
+  attrs <- attributes(code)
+  attrs$names <- names(x)
+  attrs$class <- "coverage"
+  if (is.null(attrs$root)) attrs$root <- source_dir
+  attributes(x) <- attrs
+  x
+}
+
+#' The base-R run's two steps that the built R runs, from scripts/base_r_run.R:
+#'
+#' - `compiled <source_dir> <build_dir> <out.rds>`: the compiled coverage of the run that just
+#'   ended, before its counts are deleted for the next run;
+#' - `collect <source_dir> <build_dir> <traces_dir> <info.rds> <out.rds>`: the coverage of R's
+#'   examples (R code in `<traces_dir>/examples`, compiled code from the compiled step's
+#'   `<traces_dir>/examples-compiled.rds`) and of R's tests (`<traces_dir>/tests`, and the counts
+#'   in the build now), R's failing checks, and from them `list(rows, unowned, summary_md)` in
+#'   out.rds. Each run's coverage goes beside it, as coverage-examples.rds and coverage-tests.rds.
+#'
+#' The rows' version is the running R's, the R that was built. BASE_R_RUN_SECONDS, when set, is
+#' the time the run took.
+base_r_run <- function(args, code_coverage = covr::base_r_code_coverage,
+                       compiled_coverage = function(build_dir, source_dir)
+                         covr::base_r_compiled_coverage(build_dir, source_dir, cores = 4L)) {
+  if (identical(args[1], "compiled") && length(args) == 4L) {
+    saveRDS(compiled_coverage(args[3], args[2]), args[4])
+    return(invisible(args[4]))
+  }
+  if (!identical(args[1], "collect") || length(args) != 6L) {
+    stop("usage: base_r_run.R compiled <source_dir> <build_dir> <out.rds>\n",
+         "       base_r_run.R collect <source_dir> <build_dir> <traces_dir> <info.rds> <out.rds>", call. = FALSE)
+  }
+  source_dir <- args[2]; build_dir <- args[3]; traces <- args[4]; out <- args[6]
+  info <- readRDS(args[5])
+  examples <- base_r_combine(code_coverage(file.path(traces, "examples"), source_dir),
+                             readRDS(file.path(traces, "examples-compiled.rds")), source_dir)
+  tests <- base_r_combine(code_coverage(file.path(traces, "tests"), source_dir),
+                          compiled_coverage(build_dir, source_dir), source_dir)
+  failures <- base_r_failures(file.path(build_dir, "tests"))
+  seconds <- suppressWarnings(as.numeric(Sys.getenv("BASE_R_RUN_SECONDS")))
+  rows <- base_r_rows(examples, tests, info, failures,
+                      meta = list(r_version = as.character(getRversion()), run_seconds = seconds))
+  saveRDS(examples, file.path(dirname(out), "coverage-examples.rds"))
+  saveRDS(tests, file.path(dirname(out), "coverage-tests.rds"))
+  saveRDS(list(rows = rows, unowned = rows$unowned,
+               summary_md = base_r_summary(rows, failures, rows$unowned, info)), out)
+  invisible(out)
+}

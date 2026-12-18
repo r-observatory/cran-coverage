@@ -58,6 +58,60 @@ queued, measured, failed and left.
 
 `Rscript tests/testthat.R` runs the unit test suite.
 
+## Coverage of R's own packages
+
+`.github/workflows/base-r.yml` measures the 14 packages that ship with R:
+base, compiler, datasets, graphics, grDevices, grid, methods, parallel,
+splines, stats, stats4, tcltk, tools and utils. It runs once a week, and
+measures only when the current R release (from r-hub) has not yet been measured
+with the covr of the pinned PPM snapshot, so the same release is never
+measured twice. It follows covr's article "Coverage of R itself":
+
+1. Build R from its release source with gcov on and optimisation off.
+2. Install covr into that R and instrument the base packages with
+   `covr::instrument_base_r()`.
+3. Run R's examples, then R's tests (what `make check-all` runs, without the
+   examples), each counting into its own trace folder.
+4. Collect with `covr::base_r_code_coverage()` and
+   `covr::base_r_compiled_coverage()`, and split the result by package.
+
+Each package gets one row in the same three tables as CRAN packages, named by
+the package and R's version, with `catalogue` set to `r`. Everything that
+counts CRAN packages leaves those rows out. The rows go on `internal-covr4` as
+`cran-coverage-shard-base-r.db`, which only this workflow writes, and the
+merge in `update.yml` folds it in last. The run's summary goes beside it as
+`base-r-summary.md`.
+
+- **The two figures.** `line_pct` is the share of the package's lines that R's
+  tests ran, R code and compiled code together. `coverage_examples_pct` is the
+  share R's examples ran.
+- **Whose code is whose.** R code is split by its folder,
+  `src/library/<package>/R`, and compiled code in `src/library/<package>/src`
+  goes to that package. The interpreter and maths library (`src/main`,
+  `src/nmath`, `src/appl`, `src/unix`) go to base. Compiled code no package
+  folder owns (`src/modules`, `src/extra`, headers) is left out of every row
+  and counted in the summary.
+- **Not measured.** covr does not instrument the functions R's checks inspect,
+  functions whose body is a constant or only calls `UseMethod()`, and
+  functions of base whose code can't be matched to its source.
+  `functions_not_measured` counts them for each package. datasets has no
+  functions, so it has nothing to measure.
+- **Failures.** A failing check keeps the figures. A package gets
+  `test_error` only when its own examples, or the tests in its own folder,
+  failed. R's other failing tests are listed in the summary and blamed on no
+  package. A package covr did not instrument gets `covr_error` and no figures.
+- **Time limits.** The build, the examples, the tests and the collection each
+  have a time limit. A step that reaches it publishes nothing, the run fails,
+  and the shard on the release stays as it was.
+
+Run it by hand with `gh workflow run base-r.yml`. `-f force=true` measures
+even when nothing has moved. `-f publish=false` measures and keeps the shard
+and the summary only as the run's `base-r` artifact, for a look first. The
+`publish` job waits for any `update.yml` run, and a newer one queued behind it
+can cancel the wait. Then re-run that job alone (`gh run rerun <run> --job
+<publish job id>`): it takes the shard from the artifact, which is kept 90
+days.
+
 ## Feedback
 
 Found a bug, a wrong number, or a missing package? Report it at [r-observatory/feedback](https://github.com/r-observatory/feedback/issues/new/choose). All feedback about R Observatory, the site, the data, and the pipelines, is tracked in one place.

@@ -8,7 +8,7 @@ tested=$(awk '
   /^ +image: rocker/     { image = $2 }
   /^ +PPM_SNAPSHOT: "/ { gsub(/"/, "", $2); print image, $2 }' test.yml)
 status=0
-for f in update.yml; do
+for f in update.yml base-r.yml; do
   images=$(grep -oE "$image" "$f" | sort -u)
   snapshots=$(grep -oE '(PPM_SNAPSHOT|snapshot): "[0-9a-z-]+"' "$f" | grep -oE '"[^"]+"' | tr -d '"' | sort -u)
   if [ "$(printf '%s\n' "$images" | grep -c .)" -ne 1 ] || [ "$(printf '%s\n' "$snapshots" | grep -c .)" -ne 1 ]; then
