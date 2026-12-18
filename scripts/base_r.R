@@ -33,11 +33,43 @@ base_r_rename <- function(file, owner) {
   file
 }
 
+#' A copy of a srcfile's environment, so that renaming it leaves the caller's object alone.
+base_r_copy_srcfile <- function(old) {
+  new <- list2env(as.list.environment(old, all.names = TRUE), parent = emptyenv())
+  class(new) <- class(old)
+  new
+}
+
+#' The copy of an alias's original, a package's all.R, in which the #line directives of the
+#' alias's file give its new name. covr finds a file's lines by matching the srcfile's name
+#' against those directives, with its own matcher, and caches them by the original: so there is
+#' one copy per original, in `originals`, shared by all its files.
+base_r_renamed_original <- function(alias, new_name, originals) {
+  id <- covr:::address(alias$original)
+  o <- originals[[id]]
+  if (is.null(o)) {
+    o <- base_r_copy_srcfile(alias$original)
+    o$lines <- getSrcLines(alias$original, 1, Inf)
+    o$fixedNewlines <- TRUE
+    class(o) <- c("srcfilecopy", "srcfile")
+    originals[[id]] <- o
+  }
+  m <- covr:::match_line_directives(o$lines)
+  hit <- which(m$filename == alias$filename)
+  o$lines[hit] <- sprintf('#line %s "%s"', m$line_number[hit], new_name)
+  o
+}
+
 #' covr's coverage of R as one coverage object per base package, each file renamed as
 #' base_r_rename() gives it, and the files that belong to no package.
 #'
 #' Each file gets a fresh srcfile with its new name. covr's relocate_line_coverages() renames the
 #' srcfile in place, but the entries of one file share it, and the caller's object would change too.
+#' R builds each package's R code as one all.R of #line sections, so the functions of a file have
+#' an alias of it; its copy gets a copy of all.R whose directives give the new name.
+#'
+#' Stops if a package's lines, or its lines run, differ from covr's count of the same entries
+#' before the split: then the figures would be wrong.
 base_r_split <- function(cov) {
   x <- unclass(cov)
   file <- vapply(x, function(e) {
@@ -50,20 +82,32 @@ base_r_split <- function(cov) {
 
   owned <- which(!is.na(owner))
   files <- unique(file[owned])
-  copies <- lapply(files, function(f) {
-    i <- owned[match(f, file[owned])]
+  first <- owned[match(files, file[owned])]
+  originals <- new.env(parent = emptyenv())
+  copies <- lapply(first, function(i) {
     old <- attr(x[[i]]$srcref, "srcfile")
-    new <- list2env(as.list.environment(old, all.names = TRUE), parent = emptyenv())
+    new <- base_r_copy_srcfile(old)
     new$filename <- renamed[i]
-    class(new) <- class(old)
+    if (inherits(old, "srcfilealias")) new$original <- base_r_renamed_original(old, renamed[i], originals)
     new
   })
-  for (i in owned) attr(x[[i]]$srcref, "srcfile") <- copies[[match(file[i], files)]]
+  at <- match(file, files)
+  for (i in owned) attr(x[[i]]$srcref, "srcfile") <- copies[[at[i]]]
 
   attrs <- attributes(cov)
   attrs$names <- vapply(x, function(e) covr:::key(e$srcref), character(1), USE.NAMES = FALSE)
   attributes(x) <- attrs
   by_package <- lapply(stats::setNames(nm = BASE_R_PACKAGES), function(p) x[which(owner == p)])
+  for (p in names(by_package)) {
+    if (!length(by_package[[p]])) next
+    lines <- function(y) { t <- covr::tally_coverage(y, by = "line"); c(nrow(t), sum(t$value > 0)) }
+    before <- lines(cov[which(owner == p)])
+    after <- lines(by_package[[p]])
+    if (!identical(before, after)) {
+      stop(sprintf("splitting changed covr's count of %s's lines: %d lines, %d run, before; %d and %d after",
+                   p, before[1], before[2], after[1], after[2]), call. = FALSE)
+    }
+  }
   list(by_package = by_package, unowned = sort(unique(rel[is.na(owner) & nzchar(rel)])))
 }
 
@@ -97,8 +141,8 @@ base_r_rows <- function(examples, tests, info, failures, meta) {
       locale = fp$locale, seed = fp$seed, s,
       coverage_tests_pct = s$line_pct, coverage_examples_pct = examples_pct,
       coverage_vignettes_pct = NA_real_,
-      functions_not_measured = length(info$excluded[[p]]) +
-        if (p == "base") length(info$no_srcref) else 0L,
+      functions_not_measured = if (status == "covr_error") NA_integer_ else
+        length(union(info$excluded[[p]], if (p == "base") info$no_srcref)),
       covr_status = status,
       tests_passed = status == "ok",
       fail_reason = switch(status,
@@ -119,8 +163,10 @@ base_r_rows <- function(examples, tests, info, failures, meta) {
 }
 
 #' R's failing checks under the build's `tests` folder: the base packages whose examples
-#' (Examples/P-Ex.Rout.fail) or own tests (P.Rcheck/tests/...) failed, and every other failure
-#' as its path. That includes R's general tests and any other package's checks, which have no row.
+#' (Examples/P-Ex.Rout.fail) or own tests (P.Rcheck/tests/...) failed, or whose R CMD check
+#' ended in an ERROR before it ran their tests (P.Rcheck/00check.log), and every other failure
+#' as its path. That includes R's general tests, a check's other ERRORs, and any other
+#' package's checks, which have no row.
 base_r_failures <- function(tests_dir) {
   fails <- sort(list.files(tests_dir, "[.]Rout[.]fail$", recursive = TRUE))
   ex_pkg <- ifelse(grepl("^Examples/[^/]+-Ex[.]Rout[.]fail$", fails),
@@ -129,7 +175,20 @@ base_r_failures <- function(tests_dir) {
                    sub("^([^/]+)[.]Rcheck/.*$", "\\1", fails), NA_character_)
   ex <- ex_pkg %in% BASE_R_PACKAGES
   te <- te_pkg %in% BASE_R_PACKAGES
-  list(examples = unique(ex_pkg[ex]), tests = unique(te_pkg[te]), general = fails[!ex & !te])
+
+  # R CMD check's own log: a check that ended in an ERROR before "checking tests" never ran
+  # the package's tests, and wrote no .Rout.fail. Any other ERROR is listed with the rest.
+  logs <- list.files(tests_dir, "^00check[.]log$", recursive = TRUE)
+  logs <- logs[grepl("^[^/]+[.]Rcheck/00check[.]log$", logs)]
+  log_pkg <- sub("[.]Rcheck/00check[.]log$", "", logs)
+  said <- lapply(file.path(tests_dir, logs), readLines, warn = FALSE)
+  errored <- vapply(said, function(l) any(grepl("([.][.][.] ERROR$)|(^Status: .*ERROR)", l, useBytes = TRUE)), logical(1))
+  tested <- vapply(said, function(l) any(grepl("^[*] checking tests", l, useBytes = TRUE)), logical(1))
+  unrun <- errored & !tested & log_pkg %in% BASE_R_PACKAGES
+  tests <- unique(c(te_pkg[te], log_pkg[unrun]))
+  listed <- errored & !unrun & !log_pkg %in% c(tests, te_pkg[!is.na(te_pkg)])
+
+  list(examples = unique(ex_pkg[ex]), tests = tests, general = sort(c(fails[!ex & !te], logs[listed])))
 }
 
 #' Stops unless R's checks ran to their end. A step that hit its time limit (124) or was killed
@@ -151,16 +210,17 @@ base_r_summary <- function(rows, failures, unowned, info) {
   pct <- function(x) ifelse(is.na(x), "", sprintf("%.1f%%", x))
   table <- c("| Package | Status | Tests | Examples | Compiled | Functions not measured |",
              "|---|---|---:|---:|---:|---:|",
-             sprintf("| %s | %s | %s | %s | %s | %d |", s$package, s$covr_status, pct(s$line_pct),
-                     pct(s$coverage_examples_pct), pct(s$compiled_line_pct), s$functions_not_measured))
+             sprintf("| %s | %s | %s | %s | %s | %s |", s$package, s$covr_status, pct(s$line_pct),
+                     pct(s$coverage_examples_pct), pct(s$compiled_line_pct),
+                     ifelse(is.na(s$functions_not_measured), "", s$functions_not_measured)))
   general <- if (length(failures$general)) paste0("- `", failures$general, "`") else "None."
   shown <- utils::head(unowned, 20L)
   c("## Coverage of R's own packages", "", table, "",
     "### R's general failures", "", general, "",
-    "### Compiled files no package owns", "",
+    "### Files no package owns", "",
     sprintf("%d %s, left out of every row.", length(unowned), if (length(unowned) == 1L) "file" else "files"),
     if (length(shown)) c("", paste0("- `", shown, "`"), if (length(unowned) > 20L) "- ..."),
-    "", sprintf("Files covr could not compile with coverage: %d.", length(info$uncompiled)))
+    "", sprintf("Functions covr could not byte-compile: %d.", length(info$uncompiled)))
 }
 
 #' Whether R's release `r_version` is still to be measured with covr `covr_version`: true when
@@ -203,9 +263,14 @@ base_r_combine <- function(code, compiled, source_dir) {
 #'
 #' The rows' version is the running R's, the R that was built. BASE_R_RUN_SECONDS, when set, is
 #' the time the run took.
+#'
+#' gcov is read in this process alone (`cores = 1L`). This R is the one measured: covr makes its
+#' forked children write their gcov counts on exit, so a forked reader would add this process's
+#' own counts to the files while the others read them. Its own counts are written when it exits,
+#' after the reading, and the workflow deletes them.
 base_r_run <- function(args, code_coverage = covr::base_r_code_coverage,
                        compiled_coverage = function(build_dir, source_dir)
-                         covr::base_r_compiled_coverage(build_dir, source_dir, cores = 4L)) {
+                         covr::base_r_compiled_coverage(build_dir, source_dir, cores = 1L)) {
   if (identical(args[1], "compiled") && length(args) == 4L) {
     saveRDS(compiled_coverage(args[3], args[2]), args[4])
     return(invisible(args[4]))

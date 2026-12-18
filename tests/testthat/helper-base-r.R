@@ -32,3 +32,29 @@ fake_base_r <- function(root, r, tests, examples, compiled = list(), absolute = 
   }
   list(examples = run(examples, "examples"), tests = run(tests, "tests"))
 }
+
+#' covr's coverage of a stats package of two files, f.R and g.R under `root`, built as R builds
+#' its packages: share/make/basepkg.mk writes them into one all.R, each behind
+#' #line 1 "<its path>", and the parser gives each file's functions an alias of that file.
+fake_line_package <- function(root) {
+  root <- normalizePath(root)
+  dir <- file.path(root, "src/library/stats/R")
+  dir.create(dir, recursive = TRUE)
+  f_src <- c("f <- function(x) {", "  a <- 1", "  b <- 2", "  c <- 3", "  if (x) {", "    a",
+             "  } else {", "    b", "  }", "  c", "}")
+  g_src <- c("g <- function(x) {", "  y <- x + 1", "", "  # double it", "  z <- y * 2", "  if (z > 10) {",
+             "    w <- 1", "  } else {", "    w <- 2", "  }", "  w", "}")
+  writeLines(f_src, file.path(dir, "f.R"))
+  writeLines(g_src, file.path(dir, "g.R"))
+  all_r <- file.path(root, "all.R")
+  writeLines(c(sprintf('#line 1 "%s"', file.path(dir, "f.R")), f_src,
+               sprintf('#line 1 "%s"', file.path(dir, "g.R")), g_src), all_r)
+  env <- new.env()
+  sys.source(all_r, env, keep.source = TRUE)
+  test_file <- tempfile(fileext = ".R")
+  on.exit(unlink(test_file))
+  writeLines(c("f(TRUE)", "g(1)"), test_file)
+  cov <- covr::environment_coverage(env, test_file)
+  attr(cov, "root") <- root
+  cov
+}

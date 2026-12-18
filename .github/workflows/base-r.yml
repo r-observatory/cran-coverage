@@ -16,11 +16,15 @@ on:
         description: "Measure even when this R release has been measured with this covr."
         type: boolean
         default: false
+      from_run:
+        description: "Measure nothing, and publish the base-r artifact of this earlier run of this workflow, e.g. a run with publish off."
+        type: string
+        default: ""
   schedule:
     # Once a week. A run measures only when R or covr has moved since the last.
     - cron: "30 2 * * 0"
 permissions:
-  contents: write
+  contents: read
 env:
   INTERNAL_TAG: internal-covr4
   # The same image and snapshot as update.yml; tests/check-pins.sh checks both.
@@ -89,12 +93,14 @@ jobs:
 
   measure:
     needs: due
-    if: needs.due.outputs.due == 'true'
+    if: needs.due.outputs.due == 'true' && !inputs.from_run
     runs-on: ubuntu-latest
     container:
       image: rocker/r2u:noble@sha256:cba79a1ae43bc489581624a88d70944e33038b7997c6d58776fc41073c275360
       options: --memory=14g
-    timeout-minutes: 350
+    # Under GitHub's 6 hours, and above the steps' own limits (340 minutes), so that a slow step
+    # meets its own limit first and the steps that report it still run.
+    timeout-minutes: 360
     env:
       R_VERSION: ${{ needs.due.outputs.r_version }}
       COVR_VERSION: ${{ needs.due.outputs.covr_version }}
@@ -143,7 +149,7 @@ jobs:
           set -uo pipefail
           start=$SECONDS
           cd "$BUILD"
-          timeout 75m bash -c '
+          timeout 60m bash -c '
             "$SRC/configure" --enable-R-shlib --with-blas --with-lapack --disable-java \
               CFLAGS="-g -O0 --coverage" FFLAGS="-g -O0 --coverage" CXXFLAGS="-g -O0 --coverage" LDFLAGS=--coverage \
               > configure.log 2>&1 && make -j4 > make.log 2>&1'
@@ -187,7 +193,7 @@ jobs:
           start=$SECONDS
           # TEST_MC_CORES above 1 makes tools::testInstalledPackages() run every package's examples
           # and report the failures at the end; one at a time, it stops at the first that fails.
-          (cd "$BUILD/tests" && COVR_TRACE_DIR="$TRACES/examples" TEST_MC_CORES=4 timeout 75m xvfb-run -a \
+          (cd "$BUILD/tests" && COVR_TRACE_DIR="$TRACES/examples" TEST_MC_CORES=4 timeout 60m xvfb-run -a \
             make -k test-Examples) > /opt/r/examples.log 2>&1
           code=$?
           echo "examples $((SECONDS - start)) $code" >> "$STEPS"
@@ -196,7 +202,7 @@ jobs:
           # A run that hit its time limit publishes nothing; the shard step says so.
           if [ "$code" -eq 124 ] || [ "$code" -eq 137 ]; then exit 0; fi
           start=$SECONDS
-          "$BUILD/bin/Rscript" scripts/base_r_run.R compiled "$SRC" "$BUILD" "$TRACES/examples-compiled.rds" || exit 1
+          timeout 15m "$BUILD/bin/Rscript" scripts/base_r_run.R compiled "$SRC" "$BUILD" "$TRACES/examples-compiled.rds" || exit 1
           find "$BUILD" -name '*.gcda' -delete
           echo "examples-compiled $((SECONDS - start)) 0" >> "$STEPS"
       - name: R's tests
@@ -217,7 +223,7 @@ jobs:
           for t in $devel; do goals+=("test-$t"); done
           goals+=(check-recommended)
           echo "make -k ${goals[*]}"
-          (cd "$BUILD/tests" && COVR_TRACE_DIR="$TRACES/tests" TEST_MC_CORES=4 timeout 170m xvfb-run -a \
+          (cd "$BUILD/tests" && COVR_TRACE_DIR="$TRACES/tests" TEST_MC_CORES=4 timeout 150m xvfb-run -a \
             make -k "${goals[@]}" RCHK='R_LIBS_USER=NULL $(top_builddir)/bin/R CMD check --no-examples --no-manual') \
             > /opt/r/tests.log 2>&1
           code=$?
@@ -233,7 +239,7 @@ jobs:
           start=$SECONDS
           BASE_R_RUN_SECONDS=$(awk '{s += $2} END {print s}' "$STEPS")
           export BASE_R_RUN_SECONDS
-          timeout 30m "$BUILD/bin/Rscript" scripts/base_r_run.R collect "$SRC" "$BUILD" "$TRACES" /opt/r/info.rds out/base-r.rds
+          timeout 25m "$BUILD/bin/Rscript" scripts/base_r_run.R collect "$SRC" "$BUILD" "$TRACES" /opt/r/info.rds out/base-r.rds
           code=$?
           echo "collect $((SECONDS - start)) $code" >> "$STEPS"
           echo "COLLECT_CODE=$code" >> "$GITHUB_ENV"
@@ -270,7 +276,7 @@ jobs:
           retention-days: 90
           if-no-files-found: error
       - name: Keep the logs and R's failing checks
-        if: ${{ !cancelled() }}
+        if: always()
         uses: actions/upload-artifact@v7
         with:
           name: base-r-logs
@@ -285,9 +291,17 @@ jobs:
   # A scheduled run always publishes; a run by hand only when asked. It waits for
   # update.yml's run, which merges the shards. A wait that a newer update.yml run
   # cancels can be re-run alone: it takes the shard from the measure job's artifact.
+  # With from_run, it publishes that earlier run's artifact instead, e.g. the one a
+  # run with publish off measured and someone has looked at.
   publish:
     needs: measure
-    if: github.event_name == 'schedule' || inputs.publish
+    if: >-
+      !cancelled()
+      && (needs.measure.result == 'success' || (inputs.from_run != '' && needs.measure.result == 'skipped'))
+      && (github.event_name == 'schedule' || inputs.publish)
+    permissions:
+      contents: write
+      actions: read
     runs-on: ubuntu-latest
     container: rocker/r2u:noble@sha256:cba79a1ae43bc489581624a88d70944e33038b7997c6d58776fc41073c275360
     timeout-minutes: 30
@@ -319,6 +333,8 @@ jobs:
         with:
           name: base-r
           path: out
+          run-id: ${{ inputs.from_run || github.run_id }}
+          github-token: ${{ github.token }}
       - name: Put the shard and its summary on the internal release
         run: |
           set -euo pipefail

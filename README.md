@@ -98,7 +98,7 @@ merge in `update.yml` folds it in last. The run's summary goes beside it as
   functions, so it has nothing to measure.
 - **Failures.** A failing check keeps the figures. A package gets
   `test_error` only when its own examples, or the tests in its own folder,
-  failed. R's other failing tests are listed in the summary and blamed on no
+  failed, or its check stopped before running them. R's other failing tests are listed in the summary and blamed on no
   package. A package covr did not instrument gets `covr_error` and no figures.
 - **Time limits.** The build, the examples, the tests and the collection each
   have a time limit. A step that reaches it publishes nothing, the run fails,
@@ -106,7 +106,9 @@ merge in `update.yml` folds it in last. The run's summary goes beside it as
 
 Run it by hand with `gh workflow run base-r.yml`. `-f force=true` measures
 even when nothing has moved. `-f publish=false` measures and keeps the shard
-and the summary only as the run's `base-r` artifact, for a look first. The
+and the summary only as the run's `base-r` artifact, for a look first.
+`-f from_run=<run id>` then measures nothing and publishes that run's
+artifact, so what is published is what was looked at. The
 `publish` job waits for any `update.yml` run, and a newer one queued behind it
 can cancel the wait. Then re-run that job alone (`gh run rerun <run> --job
 <publish job id>`): it takes the shard from the artifact, which is kept 90
