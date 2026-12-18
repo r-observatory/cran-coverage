@@ -79,3 +79,11 @@ covr_major <- function(version = utils::packageVersion("covr")) {
   v[is.na(v) | !nzchar(v)] <- "3"
   as.integer(sub("[^0-9].*$", "", v))
 }
+
+# R's own packages, whose coverage is measured from R's sources (scripts/base_r.R): covr's
+# base_r_packages() and datasets, which has data and no code, written out.
+BASE_R_PACKAGES <- c("base", "compiler", "datasets", "graphics", "grDevices", "grid", "methods",
+                     "parallel", "splines", "stats", "stats4", "tcltk", "tools", "utils")
+# The folders of R's sources whose compiled code is base's: the interpreter, its maths and its
+# platform code. Compiled code elsewhere outside a package folder belongs to no package.
+BASE_R_CORE_DIRS <- c("src/main", "src/nmath", "src/appl", "src/unix")

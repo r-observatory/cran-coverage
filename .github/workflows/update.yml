@@ -275,7 +275,7 @@ jobs:
             for (s in c("config.R","sources.R","coverage.R","export.R","update.R")) source(file.path("scripts", s))
             suppressWarnings(suppressMessages({
               con <- open_db("out-cran-coverage.db")
-              cs  <- DBI::dbGetQuery(con, "SELECT covr_status, line_pct, r_version, covr_version FROM coverage_summary")
+              cs  <- DBI::dbGetQuery(con, paste("SELECT covr_status, line_pct, r_version, covr_version FROM coverage_summary", cran_rows_where(con)))
               universe <- tryCatch({
                 db <- available.packages(repos = "https://cloud.r-project.org")
                 data.frame(package = rownames(db), latest_version = as.character(db[, "Version"]),
