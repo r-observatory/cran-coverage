@@ -633,6 +633,20 @@ merge_shards <- function(shard_paths, out_path) {
     DBI::dbGetQuery(con, "SELECT COUNT(*) n FROM coverage_summary")$n))
 }
 
+#' The condition that keeps R's own rows out of a read of coverage_summary.
+#'
+#' R's base packages are measured from R's sources and stored with catalogue
+#' "r"; every other row is a CRAN release's. A database from before that column
+#' holds no such rows, and the condition is then empty.
+#'
+#' @param con Open DBI connection.
+#' @return A WHERE clause, or "".
+cran_rows_where <- function(con) {
+  has <- "coverage_summary" %in% DBI::dbListTables(con) &&
+    "catalogue" %in% DBI::dbListFields(con, "coverage_summary")
+  if (has) "WHERE COALESCE(catalogue, '') <> 'r'" else ""
+}
+
 # --- manifest integrity / completeness core --------------------------------
 # Lets a downstream merge content-verify the canonical database it pulls
 # (cran-coverage.db) and confirm the expected tables/rows are present.

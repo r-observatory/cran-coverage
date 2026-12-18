@@ -176,3 +176,15 @@ test_that("a file row follows its own version, not just its package", {
   expect_equal(child_rows(dst, "a", "1"), c(0L, 0L))
   expect_equal(child_rows(dst, "a", "2"), c(1L, 1L))
 })
+
+test_that("a collect leg's seed never carries R's rows", {
+  src <- withr::local_tempfile(fileext = ".db"); dst <- withr::local_tempfile(fileext = ".db")
+  con <- open_db(src)
+  upsert_coverage(con, data.frame(package = c("aa", "grid"), version = c("1.0", "4.6.2"), covr_version = "4.1.0",
+                                  catalogue = c(NA, "r"), stringsAsFactors = FALSE), NULL, NULL)
+  DBI::dbDisconnect(con)
+  for (i in seq_len(8L) - 1L) subset_partition(src, dst, i, 8L, major = 4L)
+  expect_identical(DBI::dbGetQuery(con <- open_db(dst), "SELECT package FROM coverage_summary")$package, "aa")
+  DBI::dbDisconnect(con)
+})
+
