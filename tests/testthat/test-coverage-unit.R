@@ -71,6 +71,21 @@ test_that("a byte that is not valid UTF-8 in a test's output is kept as its code
   expect_identical(.covr_failure(list(unreadable))$fail_reason, "bad trace caf<e9>")
 })
 
+test_that("a failing suite that prints a byte that is not valid UTF-8 keeps its coverage", {
+  res <- run_unit_dir("covbyte", "1.0", make_bad_byte_pkg())
+  expect_identical(res$summary$covr_status, "test_error")
+  expect_equal(res$summary$line_pct, 100)
+  expect_true(is.raw(res$raw))
+  expect_true(validUTF8(res$summary$fail_reason))
+  expect_match(res$summary$fail_reason, "caf<e9>", fixed = TRUE)
+})
+
+test_that("a failure covr could not report, with no output left to read, is covr's error", {
+  e <- simpleError("invalid multibyte string, element 3")
+  expect_identical(.covr_failure(.failed_outputs(tempfile("none_"), e)),
+                   list(status = "covr_error", fail_reason = "invalid multibyte string, element 3"))
+})
+
 test_that("bytes R rejects are kept as codes, even where iconv lets them through", {
   # CopernicusDataspace 0.0.5 prints binary data: a lead byte past U+10FFFF and
   # an encoded surrogate, which iconv passes and trimws() stops at.

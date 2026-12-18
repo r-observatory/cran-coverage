@@ -476,6 +476,15 @@ install_sysreqs <- function(pkgdir) {
   list(status = "test_error", fail_reason = .failure_reason(w))
 }
 
+#' The failures covr could not report itself, as .covr_failure() reads them: one
+#' per test output file under `install_path` that ends in .Rout.fail. With none
+#' there, `error` names no file, so the run is covr's error and is tried again.
+.failed_outputs <- function(install_path, error) {
+  files <- list.files(install_path, "[.]Rout[.]fail$", recursive = TRUE, full.names = TRUE)
+  if (length(files) == 0L) return(list(error))
+  lapply(files, function(f) list(file = f, output = readLines(f, warn = FALSE)))
+}
+
 #' Executed inside a fresh `callr::r()` subprocess (see `run_unit_dir`), so
 #' covr's own shelled-out work (`tools::testInstalledPackage()`, `R CMD
 #' INSTALL`, `R CMD build` -- all driven via `system()`/`system2()`) can be
@@ -545,6 +554,7 @@ install_sysreqs <- function(pkgdir) {
   # throw, and a failing suite must neither lose its coverage nor pass as ok.
   covr_warnings <- list()
   lost_trace <- FALSE
+  unread_failures <- NULL
   cov <- tryCatch(
     withCallingHandlers(
       covr::package_coverage(pkgdir, type = "tests", quiet = TRUE, clean = TRUE,
@@ -556,10 +566,22 @@ install_sysreqs <- function(pkgdir) {
           lost_trace <<- TRUE
         }
         invokeRestart("muffleWarning")
+      },
+      # covr 4.1.0 measures a failing test's output with nchar() before it
+      # reports the failure, so a byte there that is not valid UTF-8 stops the
+      # whole run. Go on past it as covr does past a failure it reports, and
+      # read the output here first: covr deletes it once the run is over.
+      error = function(e) {
+        if (grepl("invalid multibyte string", conditionMessage(e), fixed = TRUE) &&
+            !is.null(findRestart("covr_continue"))) {
+          if (is.null(unread_failures)) unread_failures <<- .failed_outputs(install_path, e)
+          invokeRestart("covr_continue")
+        }
       }
     ),
     error = function(e) structure(list(msg = .valid_text(conditionMessage(e))), class = "cov_err")
   )
+  covr_warnings <- c(covr_warnings, unread_failures)
 
   if (inherits(cov, "cov_err")) {
     if (.is_build_failure(cov$msg)) {
