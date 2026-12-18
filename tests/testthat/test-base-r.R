@@ -1,0 +1,79 @@
+test_that("each file goes to the package whose folder holds it", {
+  f <- c("src/library/stats/R/lm.R", "src/library/stats/src/loessc.c", "src/library/stats/R/unix/sysx.R",
+         "src/main/eval.c", "src/nmath/dnorm.c", "src/appl/dqrdc2.f", "src/unix/sys-std.c",
+         "src/library/grDevices/src/cairo/cairoFns.c", "src/library/translations/R/x.R",
+         "src/modules/lapack/Lapack.c", "src/include/Defn.h", "src/extra/tre/tre-compile.c")
+  o <- base_r_owner(f)
+  expect_identical(o, c("stats", "stats", "stats", "base", "base", "base", "base", "grDevices", NA, NA, NA, NA))
+  expect_identical(base_r_rename(f[1:8], o[1:8]),
+                   c("R/lm.R", "src/loessc.c", "R/unix/sysx.R", "src/main/eval.c", "src/nmath/dnorm.c",
+                     "src/appl/dqrdc2.f", "src/unix/sys-std.c", "src/cairo/cairoFns.c"))
+})
+
+test_that("covr's absolute names and relative names give the same packages", {
+  expect_identical(base_r_owner(base_r_relative("/b/R-4.6.2/src/library/utils/R/head.R", "/b/R-4.6.2")), "utils")
+  expect_identical(base_r_relative("src/library/utils/R/head.R", "/b/R-4.6.2"), "src/library/utils/R/head.R")
+})
+
+f_src <- "f <- function(x) {\n  if (x) {\n    1\n  } else {\n    2\n  }\n}\n"
+
+test_that("one row for each of the 14, with R's tests and R's examples as two figures", {
+  for (absolute in c(TRUE, FALSE)) {
+    run <- fake_base_r(withr::local_tempdir(), r = list("src/library/stats/R/f.R" = f_src),
+                       tests = "f(TRUE)", examples = "f(TRUE); f(FALSE)",
+                       compiled = list("src/main/eval.c" = list(examples = c(1, 1), tests = c(1, 0)),
+                                       "src/modules/lapack/Lapack.c" = list(examples = 1, tests = 1)),
+                       absolute = absolute)
+    got <- base_r_rows(run$examples, run$tests,
+                       info = list(packages = setdiff(BASE_R_PACKAGES, "datasets"),
+                                   excluded = list(stats = c("g", "h")), no_srcref = "k"),
+                       failures = list(examples = character(), tests = character(), general = character()),
+                       meta = list(r_version = "4.6.2", run_seconds = 1))
+    s <- got$summary
+    expect_setequal(s$package, BASE_R_PACKAGES)
+    st <- s[s$package == "stats", ]
+    expect_identical(c(st$version, st$catalogue, st$covr_status), c("4.6.2", "r", "ok"))
+    expect_equal(st$coverage_examples_pct, 100)
+    expect_equal(st$line_pct, 200 / 3, tolerance = 0.01)
+    expect_identical(st$functions_not_measured, 2L)
+    b <- s[s$package == "base", ]
+    expect_equal(c(b$compiled_lines_total, b$compiled_lines_covered), c(2, 1))   # eval.c only; Lapack.c is no package's
+    expect_identical(b$functions_not_measured, 1L)
+    expect_identical(got$unowned, "src/modules/lapack/Lapack.c")
+    expect_identical(unique(got$file$file[got$file$package == "stats"]), "R/f.R")
+  }
+})
+
+test_that("datasets has nothing to measure, and a package covr did not instrument has no figure", {
+  run <- fake_base_r(withr::local_tempdir(), r = list("src/library/stats/R/f.R" = f_src),
+                     tests = "f(TRUE)", examples = "f(TRUE)", compiled = list())
+  s <- base_r_rows(run$examples, run$tests,
+                   info = list(packages = setdiff(BASE_R_PACKAGES, c("datasets", "tcltk")), excluded = list(), no_srcref = character()),
+                   failures = list(examples = "utils", tests = character(), general = "reg-tests-1d"),
+                   meta = list(r_version = "4.6.2", run_seconds = 1))$summary
+  d <- s[s$package == "datasets", ]
+  expect_identical(d$covr_status, "ok")
+  expect_equal(d$lines_total, 0)
+  expect_true(is.na(d$line_pct))
+  tk <- s[s$package == "tcltk", ]
+  expect_identical(tk$covr_status, "covr_error")
+  expect_match(tk$fail_reason, "covr did not instrument tcltk")
+  expect_true(is.na(tk$line_pct))
+  u <- s[s$package == "utils", ]
+  expect_identical(u$covr_status, "test_error")
+  expect_false(u$tests_passed)
+  expect_match(u$fail_reason, "examples")
+  expect_false(any(grepl("reg-tests", s$fail_reason)))        # R's general tests are blamed on no package
+})
+
+test_that("splitting leaves covr's object as it was, so it can be split again", {
+  run <- fake_base_r(withr::local_tempdir(), r = list("src/library/stats/R/f.R" = f_src,
+                                                      "src/library/stats/R/g.R" = "g <- function() 1\n"),
+                     tests = "f(TRUE); g()", examples = "f(TRUE)")
+  before <- covr:::display_name(run$tests)
+  first <- base_r_split(run$tests)
+  expect_identical(covr:::display_name(run$tests), before)
+  expect_identical(base_r_split(run$tests)$by_package$stats |> covr:::display_name() |> unique() |> sort(),
+                   c("R/f.R", "R/g.R"))
+  expect_identical(covr:::display_name(first$by_package$stats), covr:::display_name(base_r_split(run$tests)$by_package$stats))
+})
