@@ -160,8 +160,9 @@ file_coverage <- function(cov) {
 #' column from the same per-line tally (see .r_line_tally), so line counts
 #' here agree with file_coverage and summarise_coverage, except that a line two
 #' functions share counts for both. S4 methods are labelled by generic and
-#' signature; R6/RC methods go by bare name. We keep the label verbatim and also carry the file so downstream reconciliation with the
-#' analyzer is possible, and we never assume a 1:1 name match.
+#' signature; R6/RC methods go by bare name. We keep the label verbatim and
+#' also carry the file so downstream reconciliation with the analyzer is
+#' possible, and we never assume a 1:1 name match.
 function_coverage <- function(cov) {
   tl <- .r_line_tally(cov)
   tl <- tl[!is.na(tl$functions) & nzchar(tl$functions), , drop = FALSE]

@@ -41,8 +41,9 @@ have a new release) against the prior database in `out/`, writing the updated
 `coverage_summary`, `coverage_file`, and `coverage_function` tables plus any
 raw covr objects under `out/raw/`. GitHub Actions runs shards on a schedule
 inside `rocker/r2u:noble`. Each runner saves its part of the database on the
-`internal-covr4` release every ten minutes and the raw-object tarballs at the end of
-its run, and a last job merges the parts into the rolling `current` release.
+`internal-covr4` release every ten minutes and the raw-object tarballs at the
+end of its run, and a last job merges the parts into the rolling `current`
+release.
 
 `data/requeue/requeue.tsv` lists package versions to measure again (package,
 version, reason). Each collect leg measures up to `REQUEUE_PER_RUN` of them
