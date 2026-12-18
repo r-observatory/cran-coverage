@@ -239,7 +239,7 @@ function_coverage <- function(cov) {
 #' then the error lines from installing it again (`detail`). covr 4's message
 #' goes on with R CMD INSTALL's whole output, which would fill the room before
 #' the error is reached, so that is used only when `detail` is empty, from its
-#' end.
+#' end: whole lines, or the end of the last one when it alone is too long.
 .build_fail_reason <- function(msg, detail, max_chars = 300L) {
   lines <- strsplit(msg, "\n", fixed = FALSE)[[1L]]
   first <- lines[1L]
@@ -249,6 +249,10 @@ function_coverage <- function(cov) {
     out <- out[nzchar(out)]
     room <- max_chars - nchar(first) - 1L
     keep <- out[rev(cumsum(rev(nchar(out) + 3L))) - 3L <= room]
+    if (length(keep) == 0L && length(out) && room > 0L) {
+      last <- out[length(out)]
+      keep <- substring(last, nchar(last) - room + 1L)
+    }
     paste(keep, collapse = " | ")
   }
   substr(if (nzchar(rest)) paste(first, rest) else first, 1L, max_chars)

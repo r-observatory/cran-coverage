@@ -48,3 +48,13 @@ test_that("a build failure's reason ends with the error, under either covr", {
   odd <- rawToChar(as.raw(c(0x45, 0x52, 0x52, 0xe9)))
   expect_identical(.build_fail_reason("Can't install x.", odd), "Can't install x. ERR<e9>")
 })
+
+test_that("a build failure keeps the end of covr's last line when that line alone is too long", {
+  log <- paste(c("Can't install x.", "* installing *source* package 'x' ...",
+                 paste(strrep("y", 400), "ERROR: compilation failed for package 'x'")),
+               collapse = "\n")
+  got <- .build_fail_reason(log, "")
+  expect_match(got, "^Can't install x\\. ")
+  expect_match(got, "ERROR: compilation failed for package 'x'$")
+  expect_identical(nchar(got), 300L)
+})
