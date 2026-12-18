@@ -117,3 +117,48 @@ base_r_rows <- function(examples, tests, info, failures, meta) {
   list(summary = summary, file = tagged(file_coverage), func = tagged(function_coverage),
        unowned = sort(unique(c(ex$unowned, te$unowned))))
 }
+
+#' R's failing checks under the build's `tests` folder: the base packages whose examples
+#' (Examples/P-Ex.Rout.fail) or own tests (P.Rcheck/tests/...) failed, and every other failure
+#' as its path. That includes R's general tests and any other package's checks, which have no row.
+base_r_failures <- function(tests_dir) {
+  fails <- sort(list.files(tests_dir, "[.]Rout[.]fail$", recursive = TRUE))
+  ex_pkg <- ifelse(grepl("^Examples/[^/]+-Ex[.]Rout[.]fail$", fails),
+                   sub("^Examples/(.+)-Ex[.]Rout[.]fail$", "\\1", fails), NA_character_)
+  te_pkg <- ifelse(grepl("^[^/]+[.]Rcheck/tests/.+[.]Rout[.]fail$", fails),
+                   sub("^([^/]+)[.]Rcheck/.*$", "\\1", fails), NA_character_)
+  ex <- ex_pkg %in% BASE_R_PACKAGES
+  te <- te_pkg %in% BASE_R_PACKAGES
+  list(examples = unique(ex_pkg[ex]), tests = unique(te_pkg[te]), general = fails[!ex & !te])
+}
+
+#' Stops unless R's checks ran to their end. A step that hit its time limit (124) or was killed
+#' (137) stops the run, as does a failed build, instrumentation or collection, or a step with no
+#' exit code. Failing examples or tests do not: make -k reports a failing check that way.
+base_r_check_steps <- function(codes) {
+  steps <- c("build", "instrument", "examples", "tests", "collect")
+  codes <- stats::setNames(as.integer(codes[steps]), steps)
+  unfinished <- steps[codes %in% c(124L, 137L)]
+  if (length(unfinished)) stop("R's checks did not finish: ", paste(unfinished, collapse = ", "), call. = FALSE)
+  failed <- steps[is.na(codes) | (codes != 0L & steps %in% c("build", "instrument", "collect"))]
+  if (length(failed)) stop("R's ", paste(failed, collapse = ", "), " step did not succeed", call. = FALSE)
+  invisible(TRUE)
+}
+
+#' The run's summary in Markdown, for the job summary and the release asset base-r-summary.md.
+base_r_summary <- function(rows, failures, unowned, info) {
+  s <- rows$summary
+  pct <- function(x) ifelse(is.na(x), "", sprintf("%.1f%%", x))
+  table <- c("| Package | Status | Tests | Examples | Compiled | Functions not measured |",
+             "|---|---|---:|---:|---:|---:|",
+             sprintf("| %s | %s | %s | %s | %s | %d |", s$package, s$covr_status, pct(s$line_pct),
+                     pct(s$coverage_examples_pct), pct(s$compiled_line_pct), s$functions_not_measured))
+  general <- if (length(failures$general)) paste0("- `", failures$general, "`") else "None."
+  shown <- utils::head(unowned, 20L)
+  c("## Coverage of R's own packages", "", table, "",
+    "### R's general failures", "", general, "",
+    "### Compiled files no package owns", "",
+    sprintf("%d %s, left out of every row.", length(unowned), if (length(unowned) == 1L) "file" else "files"),
+    if (length(shown)) c("", paste0("- `", shown, "`"), if (length(unowned) > 20L) "- ..."),
+    "", sprintf("Files covr could not compile with coverage: %d.", length(info$uncompiled)))
+}

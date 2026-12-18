@@ -77,3 +77,42 @@ test_that("splitting leaves covr's object as it was, so it can be split again", 
                    c("R/f.R", "R/g.R"))
   expect_identical(covr:::display_name(first$by_package$stats), covr:::display_name(base_r_split(run$tests)$by_package$stats))
 })
+
+test_that("a failure is blamed on a package only when it is that package's own", {
+  d <- withr::local_tempdir()
+  dir.create(file.path(d, "Examples")); dir.create(file.path(d, "stats.Rcheck/tests"), recursive = TRUE)
+  file.create(file.path(d, c("Examples/utils-Ex.Rout.fail", "stats.Rcheck/tests/nls.Rout.fail",
+                             "reg-tests-1d.Rout.fail", "Examples/base-Ex.Rout")))
+  expect_identical(base_r_failures(d), list(examples = "utils", tests = "stats", general = "reg-tests-1d.Rout.fail"))
+})
+
+test_that("a step that hit its time limit stops the run, a failing check does not", {
+  expect_error(base_r_check_steps(c(build = 0L, instrument = 0L, examples = 2L, tests = 124L, collect = 0L)),
+               "did not finish: tests")
+  expect_error(base_r_check_steps(c(build = 2L, instrument = 0L, examples = 0L, tests = 0L, collect = 0L)), "build")
+  expect_true(base_r_check_steps(c(build = 0L, instrument = 0L, examples = 2L, tests = 2L, collect = 0L)))
+})
+
+test_that("the summary lists R's general failures and the unowned files", {
+  md <- base_r_summary(rows = list(summary = data.frame(package = "stats", covr_status = "ok", line_pct = 70,
+                                                       coverage_examples_pct = 40, compiled_line_pct = 60,
+                                                       functions_not_measured = 2L)),
+                       failures = list(examples = character(), tests = character(), general = "reg-tests-1d.Rout.fail"),
+                       unowned = "src/modules/lapack/Lapack.c", info = list(uncompiled = "z"))
+  expect_true(any(grepl("reg-tests-1d.Rout.fail", md, fixed = TRUE)))
+  expect_true(any(grepl("src/modules/lapack/Lapack.c", md, fixed = TRUE)))
+})
+
+test_that("a recommended package's failing check is R's general failure, not lost", {
+  d <- withr::local_tempdir()
+  dir.create(file.path(d, "MASS.Rcheck/tests"), recursive = TRUE)
+  dir.create(file.path(d, "Examples"))
+  file.create(file.path(d, c("MASS.Rcheck/tests/scripts.Rout.fail", "Examples/MASS-Ex.Rout.fail")))
+  expect_identical(base_r_failures(d), list(examples = character(), tests = character(),
+                                            general = c("Examples/MASS-Ex.Rout.fail", "MASS.Rcheck/tests/scripts.Rout.fail")))
+})
+
+test_that("a step with no exit code stops the run", {
+  expect_error(base_r_check_steps(c(build = 0L, instrument = 0L, examples = 0L, tests = 0L, collect = NA)), "collect")
+  expect_error(base_r_check_steps(c(build = 0L, instrument = 0L, examples = 0L, tests = 0L)), "collect")
+})
