@@ -147,3 +147,19 @@ make_killed_pkg <- function(compiled = FALSE) {
              file.path(d, "tests", "run.R"))
   d
 }
+
+#' A package whose tests run its code, print a byte that is not valid UTF-8
+#' (as rcmdcheck 1.4.0 does) and then fail.
+make_bad_byte_pkg <- function() {
+  d <- tempfile("covbyte_"); dir.create(file.path(d, "R"), recursive = TRUE)
+  dir.create(file.path(d, "tests"))
+  writeLines(c("Package: covbyte","Version: 1.0","Title: t","Description: t.",
+               "License: MIT"), file.path(d, "DESCRIPTION"))
+  writeLines("export(add)", file.path(d, "NAMESPACE"))
+  writeLines("add <- function(a, b) a + b", file.path(d, "R", "f.R"))
+  writeLines(c("library(covbyte); stopifnot(add(1, 2) == 3)",
+               "cat(rawToChar(as.raw(c(0x63, 0x61, 0x66, 0xe9))), \"\\n\")",
+               "stop(\"failed\")"),
+             file.path(d, "tests", "byte.R"))
+  d
+}

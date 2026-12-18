@@ -160,8 +160,9 @@ file_coverage <- function(cov) {
 #' column from the same per-line tally (see .r_line_tally), so line counts
 #' here agree with file_coverage and summarise_coverage, except that a line two
 #' functions share counts for both. S4 methods are labelled by generic and
-#' signature; R6/RC methods go by bare name. We keep the label verbatim and also carry the file so downstream reconciliation with the
-#' analyzer is possible, and we never assume a 1:1 name match.
+#' signature; R6/RC methods go by bare name. We keep the label verbatim and
+#' also carry the file so downstream reconciliation with the analyzer is
+#' possible, and we never assume a 1:1 name match.
 function_coverage <- function(cov) {
   tl <- .r_line_tally(cov)
   tl <- tl[!is.na(tl$functions) & nzchar(tl$functions), , drop = FALSE]
@@ -239,7 +240,7 @@ function_coverage <- function(cov) {
 #' then the error lines from installing it again (`detail`). covr 4's message
 #' goes on with R CMD INSTALL's whole output, which would fill the room before
 #' the error is reached, so that is used only when `detail` is empty, from its
-#' end.
+#' end: whole lines, or the end of the last one when it alone is too long.
 .build_fail_reason <- function(msg, detail, max_chars = 300L) {
   lines <- strsplit(msg, "\n", fixed = FALSE)[[1L]]
   first <- lines[1L]
@@ -249,6 +250,10 @@ function_coverage <- function(cov) {
     out <- out[nzchar(out)]
     room <- max_chars - nchar(first) - 1L
     keep <- out[rev(cumsum(rev(nchar(out) + 3L))) - 3L <= room]
+    if (length(keep) == 0L && length(out) && room > 0L) {
+      last <- out[length(out)]
+      keep <- substring(last, nchar(last) - room + 1L)
+    }
     paste(keep, collapse = " | ")
   }
   substr(if (nzchar(rest)) paste(first, rest) else first, 1L, max_chars)
@@ -456,19 +461,28 @@ install_sysreqs <- function(pkgdir) {
 #' TRUE)) say about a run: list(status, fail_reason), or NULL when there are
 #' none. One that names a test's output file is a failing test. One that names
 #' none is a trace covr could not read, so the coverage is incomplete and the
-#' run is covr's error, to be tried again.
+#' run is covr's error, to be tried again, whether or not a test failed too.
 .covr_failure <- function(warnings) {
   if (length(warnings) == 0L) return(NULL)
-  failed <- Filter(function(w) !is.null(w$file), warnings)
-  if (length(failed) == 0L) {
+  unread <- Filter(function(w) is.null(w$file), warnings)
+  if (length(unread)) {
     return(list(status = "covr_error",
-                fail_reason = substr(.valid_text(conditionMessage(warnings[[1L]])), 1L, 300L)))
+                fail_reason = substr(.valid_text(conditionMessage(unread[[1L]])), 1L, 300L)))
   }
   # covr looks for files whose name ends in "fail", so a package whose own name
   # does gives a second match besides the test's .Rout.fail.
-  is_output <- vapply(failed, function(w) grepl("[.]fail$", w$file), logical(1))
-  w <- if (any(is_output)) failed[[which(is_output)[1L]]] else failed[[1L]]
+  is_output <- vapply(warnings, function(w) grepl("[.]fail$", w$file), logical(1))
+  w <- if (any(is_output)) warnings[[which(is_output)[1L]]] else warnings[[1L]]
   list(status = "test_error", fail_reason = .failure_reason(w))
+}
+
+#' The failures covr could not report itself, as .covr_failure() reads them: one
+#' per test output file under `install_path` that ends in .Rout.fail. With none
+#' there, `error` names no file, so the run is covr's error and is tried again.
+.failed_outputs <- function(install_path, error) {
+  files <- list.files(install_path, "[.]Rout[.]fail$", recursive = TRUE, full.names = TRUE)
+  if (length(files) == 0L) return(list(error))
+  lapply(files, function(f) list(file = f, output = readLines(f, warn = FALSE)))
 }
 
 #' Executed inside a fresh `callr::r()` subprocess (see `run_unit_dir`), so
@@ -540,6 +554,7 @@ install_sysreqs <- function(pkgdir) {
   # throw, and a failing suite must neither lose its coverage nor pass as ok.
   covr_warnings <- list()
   lost_trace <- FALSE
+  unread_failures <- NULL
   cov <- tryCatch(
     withCallingHandlers(
       covr::package_coverage(pkgdir, type = "tests", quiet = TRUE, clean = TRUE,
@@ -551,10 +566,22 @@ install_sysreqs <- function(pkgdir) {
           lost_trace <<- TRUE
         }
         invokeRestart("muffleWarning")
+      },
+      # covr 4.1.0 measures a failing test's output with nchar() before it
+      # reports the failure, so a byte there that is not valid UTF-8 stops the
+      # whole run. Go on past it as covr does past a failure it reports, and
+      # read the output here first: covr deletes it once the run is over.
+      error = function(e) {
+        if (grepl("invalid multibyte string", conditionMessage(e), fixed = TRUE) &&
+            !is.null(findRestart("covr_continue"))) {
+          if (is.null(unread_failures)) unread_failures <<- .failed_outputs(install_path, e)
+          invokeRestart("covr_continue")
+        }
       }
     ),
     error = function(e) structure(list(msg = .valid_text(conditionMessage(e))), class = "cov_err")
   )
+  covr_warnings <- c(covr_warnings, unread_failures)
 
   if (inherits(cov, "cov_err")) {
     if (.is_build_failure(cov$msg)) {

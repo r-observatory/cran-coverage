@@ -101,3 +101,12 @@ test_that("only packages the copy can measure are waited for", {
     data.frame(package = c("a", "b"), version = c("1.0", "2.0"),
                published = as.Date(c("2026-11-01", NA)), stringsAsFactors = FALSE))
 })
+
+test_that("each of the largest falls says how both runs ended", {
+  cmp <- compare_coverage(cov_rows(c("a", "b")),
+                          cov_rows(c("a", "b"), status = c("test_error", "ok"), pct = c(10, 70)),
+                          on_cran(c("a", "b")), today)
+  expect_identical(cmp$drops$status_old, c("ok", "ok"))
+  expect_identical(cmp$drops$status_new, c("test_error", "ok"))
+  expect_true("| a | 1.0 | 80.0 (`ok`) | 10.0 (`test_error`) | -70.0 |" %in% coverage_report(cmp))
+})

@@ -33,7 +33,7 @@ current_releases <- function(measurable, cran) {
 #'   is waiting. status: old status by new status, over the package versions in
 #'   both, as are ok_old, ok_new and ok_change_pct. stop: ok fell by more than
 #'   MAX_OK_FALL_PCT. figures: the line coverage of versions with a figure in
-#'   both. drops: the 25 largest falls.
+#'   both, with how each run ended. drops: the 25 largest falls.
 compare_coverage <- function(old, new, current, today) {
   settled <- is.na(current$published) | current$published < today - NEW_RELEASE_DAYS
   waiting <- select_shard(
@@ -48,7 +48,9 @@ compare_coverage <- function(old, new, current, today) {
 
   figures <- data.frame(package = both$package, version = both$version,
                         old = both$line_pct_old, new = both$line_pct_new,
-                        diff = both$line_pct_new - both$line_pct_old, stringsAsFactors = FALSE)
+                        diff = both$line_pct_new - both$line_pct_old,
+                        status_old = both$covr_status_old, status_new = both$covr_status_new,
+                        stringsAsFactors = FALSE)
   figures <- figures[!is.na(figures$diff), , drop = FALSE]
   falls   <- figures[figures$diff < 0, , drop = FALSE]
 
@@ -94,7 +96,9 @@ coverage_report <- function(cmp) {
     table_md(c("covr 3", "covr 4", "Package versions"), list(status$old, status$new, count(status$Freq))),
     if (nrow(cmp$drops)) c("", "## Largest falls", "",
       table_md(c("Package", "Version", "covr 3", "covr 4", "Change"),
-               with(cmp$drops, list(package, version, sprintf("%.1f", old), sprintf("%.1f", new),
+               with(cmp$drops, list(package, version,
+                                    sprintf("%.1f (`%s`)", old, status_old),
+                                    sprintf("%.1f (`%s`)", new, status_new),
                                     sprintf("%+.1f", diff))))))
 }
 
