@@ -109,8 +109,7 @@ base_r_unjoin <- function(x, file, source_dir) {
   joined_files <- unique(file[grepl(pattern, file)])
   for (joined in joined_files[sub(pattern, "\\2", joined_files) %in% BASE_R_PACKAGES]) {
     entries <- which(file == joined)
-    srcfile <- base_r_copy_srcfile(attr(x[[entries[1]]]$srcref, "srcfile"))
-    lines <- getSrcLines(srcfile, 1, Inf)
+    lines <- getSrcLines(attr(x[[entries[1]]]$srcref, "srcfile"), 1, Inf)
     starts <- base_r_sections(lines, sub(pattern, "\\2", joined), source_dir, joined)
     ends <- c(starts[-1] - 1L, length(lines))
     sections <- Map(function(name, from, to) srcfilecopy(name, lines[from:to]), names(starts), starts, ends)

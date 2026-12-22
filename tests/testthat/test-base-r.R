@@ -283,6 +283,11 @@ test_that("R code that R's build joined into one file is counted under its own f
                             line = c(4, 5, 7, 5, 6, 3), value = c(1, 1, 0, 1, 1, 0)),
                  ignore_attr = "row.names")
     expect_identical(lengths(got$by_package)[[package]], length(cov))
+    # Each entry's lines hold the same code as before, and its lines as parsed are the file's own too.
+    code <- function(cov) unname(lapply(unclass(cov), function(e) as.character(e$srcref)))
+    expect_identical(code(got$by_package[[package]]), code(cov))
+    refs <- vapply(unclass(got$by_package[[package]]), function(e) as.integer(e$srcref), integer(8))
+    expect_identical(refs[7:8, ], refs[c(1, 3), ])
   }
 })
 
@@ -332,6 +337,8 @@ test_that("a joined file that doesn't match R's sources stops the run and names 
   expect_error(base_r_split(cov), paste0(joined, ": its line 20, after src/library/tcltk/R/b.R, begins no file of src/library/tcltk/R"))
   file.remove(b)
   expect_error(base_r_split(cov), paste0(joined, ": its line 14, after src/library/tcltk/R/unix/zzz.R, begins no file of src/library/tcltk/R"))
+  twice <- fake_joined_package(withr::local_tempdir(), c(joined_sources, joined_sources["b.R"]), "b()")
+  expect_error(base_r_split(twice), paste0(joined, ": its line 21, after src/library/tcltk/R/b.R, begins no file of src/library/tcltk/R"))
 })
 
 test_that("a joined file that two of R's sources could begin is not guessed at", {
