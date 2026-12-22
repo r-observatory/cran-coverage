@@ -90,7 +90,11 @@ merge in `update.yml` folds it in last. The run's summary goes beside it as
   goes to that package. The interpreter and maths library (`src/main`,
   `src/nmath`, `src/appl`, `src/unix`) go to base. Compiled code no package
   folder owns (`src/modules`, `src/extra`, headers) is left out of every row
-  and counted in the summary.
+  and counted in the summary. R code no package owns stops the run.
+- **R code joined into one file.** R's build joins tcltk's R files without
+  saying where each begins, so covr sees one file. Its text is matched with
+  R's sources, and each line is counted under its own file and line number. If
+  the text doesn't match, the run stops and names the file.
 - **Not measured.** covr does not instrument the functions R's checks inspect,
   functions whose body is a constant or only calls `UseMethod()`, and
   functions of base whose code can't be matched to its source.

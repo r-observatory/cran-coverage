@@ -391,3 +391,19 @@ test_that("R code with no file name stops the run too", {
   attr(fake$tests[[1]]$srcref, "srcfile")$filename <- ""
   expect_error(base_r_split(fake$tests), "no package owns: code with no file name, of f$")
 })
+
+test_that("the summary cuts off compiled files that no package owns, never an R file", {
+  summary <- function(unowned) base_r_summary(
+    rows = list(summary = data.frame(package = "stats", covr_status = "ok", line_pct = 70, coverage_examples_pct = 40,
+                                     compiled_line_pct = 60, functions_not_measured = 2L)),
+    failures = list(examples = character(), tests = character(), general = character()),
+    unowned = unowned, info = list(uncompiled = character()))
+  compiled <- sprintf("src/extra/tre/t%02d.c", 1:25)
+  r_code <- c("src/library/newpkg/R/g.R", "library/newpkg/R/newpkg")
+  md <- summary(c(compiled, r_code))
+  listed <- grep("^- `", md, value = TRUE)
+  expect_identical(listed, paste0("- `", c(r_code, compiled[1:20]), "`"))
+  expect_true("- ..." %in% md)
+  expect_true("27 files, left out of every row." %in% md)
+  expect_false("- ..." %in% summary(c(compiled[1:20], r_code)))
+})

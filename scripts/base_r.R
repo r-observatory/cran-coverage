@@ -284,7 +284,8 @@ base_r_check_steps <- function(codes) {
   invisible(TRUE)
 }
 
-#' The run's summary in Markdown, for the job summary and the release asset base-r-summary.md.
+#' The run's summary in Markdown, for the job summary and the release asset base-r-summary.md. Of the
+#' files no package owns it names every R file and the first 20 compiled ones.
 base_r_summary <- function(rows, failures, unowned, info) {
   s <- rows$summary
   pct <- function(x) ifelse(is.na(x), "", sprintf("%.1f%%", x))
@@ -294,12 +295,13 @@ base_r_summary <- function(rows, failures, unowned, info) {
                      pct(s$coverage_examples_pct), pct(s$compiled_line_pct),
                      ifelse(is.na(s$functions_not_measured), "", s$functions_not_measured)))
   general <- if (length(failures$general)) paste0("- `", failures$general, "`") else "None."
-  shown <- utils::head(unowned, 20L)
+  compiled <- .is_compiled_file(basename(unowned))
+  shown <- c(unowned[!compiled], utils::head(unowned[compiled], 20L))
   c("## Coverage of R's own packages", "", table, "",
     "### R's general failures", "", general, "",
     "### Files no package owns", "",
     sprintf("%d %s, left out of every row.", length(unowned), if (length(unowned) == 1L) "file" else "files"),
-    if (length(shown)) c("", paste0("- `", shown, "`"), if (length(unowned) > 20L) "- ..."),
+    if (length(shown)) c("", paste0("- `", shown, "`"), if (length(unowned) > length(shown)) "- ..."),
     "", sprintf("Functions covr could not byte-compile: %d.", length(info$uncompiled)))
 }
 
