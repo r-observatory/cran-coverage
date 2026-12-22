@@ -248,6 +248,7 @@ jobs:
           timeout 25m "$BUILD/bin/Rscript" scripts/base_r_run.R collect "$SRC" "$BUILD" "$TRACES" /opt/r/info.rds out/base-r.rds
           code=$?
           echo "collect $((SECONDS - start)) $code" >> "$STEPS"
+          cp "$STEPS" out/steps.tsv
           echo "COLLECT_CODE=$code" >> "$GITHUB_ENV"
           exit "$code"
       - name: The base-R shard
@@ -281,6 +282,21 @@ jobs:
             out/coverage-tests.rds
           retention-days: 90
           if-no-files-found: error
+      # A run that stops after it measured, in the split or while it makes the shard, keeps what the
+      # rows are made of, so that it can be split again. It is not base-r, which is what gets published.
+      - name: Keep what a stopped run measured
+        if: ${{ !success() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: base-r-stopped
+          path: |
+            out/coverage-examples.rds
+            out/coverage-tests.rds
+            out/info.rds
+            out/failures.rds
+            out/steps.tsv
+          retention-days: 90
+          if-no-files-found: ignore
       - name: Keep the logs and R's failing checks
         if: always()
         uses: actions/upload-artifact@v7

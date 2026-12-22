@@ -414,3 +414,72 @@ test_that("the summary cuts off compiled files that no package owns, never an R 
   expect_true("27 files, left out of every row." %in% md)
   expect_false("- ..." %in% summary(c(compiled[1:20], r_code)))
 })
+
+#' Runs the collect step on `examples` and `tests`, each a coverage object or an error message covr
+#' stops with, and gives the folder its files are in and the message it stopped with, if it did.
+collect_run <- function(root, examples, tests, failed = "utils-Ex.Rout.fail") {
+  build <- file.path(root, "build"); traces <- file.path(root, "traces"); out <- file.path(root, "out")
+  for (d in c(file.path(build, "tests/Examples"), traces, out)) dir.create(d, recursive = TRUE, showWarnings = FALSE)
+  file.create(file.path(build, "tests/Examples", failed))
+  empty <- structure(list(), class = "coverage")
+  saveRDS(empty, file.path(traces, "examples-compiled.rds"))
+  saveRDS(list(packages = setdiff(BASE_R_PACKAGES, "datasets"), excluded = list(tcltk = "tclvalue"),
+               no_srcref = character(), uncompiled = character()), file.path(root, "info.rds"))
+  runs <- list(examples = examples, tests = tests)
+  code <- function(trace_dir, source_dir) {
+    x <- runs[[basename(trace_dir)]]
+    if (is.character(x)) stop(x, call. = FALSE)
+    x
+  }
+  stopped <- tryCatch({
+    base_r_run(c("collect", file.path(root, "src"), build, traces, file.path(root, "info.rds"), file.path(out, "base-r.rds")),
+               code_coverage = code, compiled_coverage = function(build_dir, source_dir) empty)
+    NA_character_
+  }, error = conditionMessage)
+  list(out = out, stopped = stopped)
+}
+
+test_that("a split that stops leaves both coverage objects, and what it takes to split them again", {
+  root <- withr::local_tempdir()
+  examples <- fake_joined_package(withr::local_tempdir(), joined_sources, "z(1)")
+  tests <- fake_joined_package(root, joined_sources, "a(TRUE); b()")
+  b <- file.path(root, "src/src/library/tcltk/R/b.R")
+  writeLines("# not what was built", b)
+  got <- collect_run(root, examples, tests)
+  expect_match(got$stopped, "doesn't match R's sources")
+  expect_setequal(list.files(got$out), c("coverage-examples.rds", "coverage-tests.rds", "info.rds", "failures.rds"))
+
+  writeLines(joined_sources[["b.R"]], b)
+  kept <- function(f) readRDS(file.path(got$out, f))
+  s <- base_r_rows(kept("coverage-examples.rds"), kept("coverage-tests.rds"), kept("info.rds"), kept("failures.rds"),
+                   meta = list(r_version = "4.6.2", run_seconds = 1), source_dir = file.path(root, "src"))$summary
+  tk <- s[s$package == "tcltk", ]
+  expect_equal(c(tk$lines_total, tk$lines_covered, tk$functions_not_measured), c(6, 4, 1))
+  expect_equal(tk$coverage_examples_pct, 100 / 6, tolerance = 1e-5)
+  expect_identical(s$covr_status[s$package == "utils"], "test_error")
+})
+
+test_that("the examples' coverage is kept as soon as it is made, before the tests' is read", {
+  root <- withr::local_tempdir()
+  got <- collect_run(root, fake_joined_package(root, joined_sources, "z(1)"), "covr could not read the traces")
+  expect_identical(got$stopped, "covr could not read the traces")
+  expect_true(file.exists(file.path(got$out, "coverage-examples.rds")))
+  expect_false(file.exists(file.path(got$out, "coverage-tests.rds")))
+})
+
+test_that("a file that is half written never has the whole one's name", {
+  root <- withr::local_tempdir()
+  env <- environment(base_r_run)
+  # The run is killed while it writes the tests' coverage.
+  assign("saveRDS", function(object, file, ...) {
+    if (!startsWith(basename(file), "coverage-tests")) return(base::saveRDS(object, file, ...))
+    writeLines("half of it", file)
+    stop("killed", call. = FALSE)
+  }, envir = env)
+  withr::defer(rm("saveRDS", envir = env))
+  cov <- fake_joined_package(root, joined_sources, "z(1)")
+  got <- collect_run(root, cov, cov)
+  expect_identical(got$stopped, "killed")
+  expect_length(readRDS(file.path(got$out, "coverage-examples.rds")), length(cov))
+  expect_false(file.exists(file.path(got$out, "coverage-tests.rds")))
+})

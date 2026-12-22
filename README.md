@@ -108,6 +108,12 @@ merge in `update.yml` folds it in last. The run's summary goes beside it as
 - **Time limits.** The build, the examples, the tests and the collection each
   have a time limit. A step that reaches it publishes nothing, the run fails,
   and the shard on the release stays as it was.
+- **A run that stops.** When the collection or the shard step fails, the run
+  keeps what it had measured by then as the artifact `base-r-stopped`, for 90
+  days: the two coverage objects, `info.rds`, `failures.rds` and `steps.tsv`.
+  `base_r_rows()` in `scripts/base_r.R` splits them again, with `source_dir`
+  set to R's unpacked source. A run has the artifact `base-r` only when its
+  shard was made in full, and only that one can be published.
 
 Run it by hand with `gh workflow run base-r.yml`. `-f force=true` measures
 even when nothing has moved. `-f publish=false` measures and keeps the shard

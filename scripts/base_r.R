@@ -332,6 +332,15 @@ base_r_combine <- function(code, compiled, source_dir) {
   x
 }
 
+#' Saves `object` as `path`, which appears only once it is written in full: a run killed while it
+#' writes leaves <path>.part.
+base_r_save <- function(object, path) {
+  part <- paste0(path, ".part")
+  saveRDS(object, part)
+  if (!file.rename(part, path)) stop("could not name ", path, call. = FALSE)
+  invisible(path)
+}
+
 #' The base-R run's two steps that the built R runs, from scripts/base_r_run.R:
 #'
 #' - `compiled <source_dir> <build_dir> <out.rds>`: the compiled coverage of the run that just
@@ -340,7 +349,9 @@ base_r_combine <- function(code, compiled, source_dir) {
 #'   examples (R code in `<traces_dir>/examples`, compiled code from the compiled step's
 #'   `<traces_dir>/examples-compiled.rds`) and of R's tests (`<traces_dir>/tests`, and the counts
 #'   in the build now), R's failing checks, and from them `list(rows, unowned, summary_md)` in
-#'   out.rds. Each run's coverage goes beside it, as coverage-examples.rds and coverage-tests.rds.
+#'   out.rds. What the rows are made of goes beside it, each file as soon as it is made: info.rds,
+#'   coverage-examples.rds, coverage-tests.rds and failures.rds. So a run whose split stops can be
+#'   split again by base_r_rows(), without measuring for hours.
 #'
 #' The rows' version is the running R's, the R that was built. BASE_R_RUN_SECONDS, when set, is
 #' the time the run took.
@@ -361,17 +372,20 @@ base_r_run <- function(args, code_coverage = covr::base_r_code_coverage,
          "       base_r_run.R collect <source_dir> <build_dir> <traces_dir> <info.rds> <out.rds>", call. = FALSE)
   }
   source_dir <- args[2]; build_dir <- args[3]; traces <- args[4]; out <- args[6]
+  beside <- function(name) file.path(dirname(out), name)
   info <- readRDS(args[5])
+  base_r_save(info, beside("info.rds"))
   examples <- base_r_combine(code_coverage(file.path(traces, "examples"), source_dir),
                              readRDS(file.path(traces, "examples-compiled.rds")), source_dir)
+  base_r_save(examples, beside("coverage-examples.rds"))
   tests <- base_r_combine(code_coverage(file.path(traces, "tests"), source_dir),
                           compiled_coverage(build_dir, source_dir), source_dir)
+  base_r_save(tests, beside("coverage-tests.rds"))
   failures <- base_r_failures(file.path(build_dir, "tests"))
+  base_r_save(failures, beside("failures.rds"))
   seconds <- suppressWarnings(as.numeric(Sys.getenv("BASE_R_RUN_SECONDS")))
   rows <- base_r_rows(examples, tests, info, failures,
                       meta = list(r_version = as.character(getRversion()), run_seconds = seconds))
-  saveRDS(examples, file.path(dirname(out), "coverage-examples.rds"))
-  saveRDS(tests, file.path(dirname(out), "coverage-tests.rds"))
   saveRDS(list(rows = rows, unowned = rows$unowned,
                summary_md = base_r_summary(rows, failures, rows$unowned, info)), out)
   invisible(out)
