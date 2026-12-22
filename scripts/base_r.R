@@ -127,7 +127,7 @@ base_r_unjoin <- function(x, file, source_dir) {
 }
 
 #' covr's coverage of R as one coverage object per base package, each file renamed as
-#' base_r_rename() gives it, and the files that belong to no package.
+#' base_r_rename() gives it, and the compiled files that belong to no package.
 #'
 #' Each file gets a fresh srcfile with its new name. covr's relocate_line_coverages() renames the
 #' srcfile in place, but the entries of one file share it, and the caller's object would change too.
@@ -136,8 +136,9 @@ base_r_unjoin <- function(x, file, source_dir) {
 #' without #line directives goes to its own files first, by base_r_unjoin(), which reads R's
 #' sources in `source_dir`.
 #'
-#' Stops if a package's lines, or its lines run, differ from covr's count of the same entries
-#' before the split: then the figures would be wrong.
+#' Stops if R code belongs to no package: no row would count it. Stops too if a package's lines, or
+#' its lines run, differ from covr's count of the same entries before the split: then the figures
+#' would be wrong.
 base_r_split <- function(cov, source_dir = attr(cov, "root")) {
   x <- unclass(cov)
   file <- vapply(x, function(e) {
@@ -150,6 +151,13 @@ base_r_split <- function(cov, source_dir = attr(cov, "root")) {
   rel <- base_r_relative(file, attr(cov, "root"))
   owner <- base_r_owner(rel)
   renamed <- base_r_rename(rel, owner)
+  # By the file's extension: .is_compiled_file() takes a name under src/ for a package's own src/.
+  lost <- which(is.na(owner) & !.is_compiled_file(basename(rel)))
+  if (length(lost)) {
+    functions <- vapply(x[lost], function(e) c(e$functions, "no function")[1], character(1))
+    code <- ifelse(nzchar(rel[lost]), rel[lost], paste("code with no file name, of", functions))
+    stop("covr counted R code that no package owns: ", paste(unique(code), collapse = ", "), call. = FALSE)
+  }
 
   owned <- which(!is.na(owner))
   files <- unique(file[owned])

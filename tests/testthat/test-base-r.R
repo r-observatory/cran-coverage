@@ -372,3 +372,22 @@ test_that("a saved run is split with R's sources from another folder", {
                       meta = list(r_version = "4.6.2", run_seconds = 1), source_dir = file.path(root, "elsewhere"))
   expect_equal(rows$summary$lines_total[rows$summary$package == "tcltk"], 6)
 })
+
+test_that("R code that no package owns stops the run, and compiled code doesn't", {
+  compiled <- list("src/extra/tre/regcomp.c" = list(examples = 1, tests = 1))
+  run <- function(root, r) fake_base_r(root, r = r, tests = "1", examples = "1", compiled = compiled)
+  ok <- run(withr::local_tempdir(), list("src/library/stats/R/f.R" = f_src))
+  expect_identical(base_r_split(ok$tests)$unowned, "src/extra/tre/regcomp.c")
+
+  # A package R has and this doesn't know, and a file outside R's sources.
+  lost <- run(withr::local_tempdir(), list("src/library/stats/R/f.R" = f_src, "src/library/newpkg/R/g.R" = "g <- function() 1 + 1\n"))
+  expect_error(base_r_split(lost$tests), "no package owns: src/library/newpkg/R/g.R$")
+  built <- fake_joined_package(withr::local_tempdir(), joined_sources, "b()", package = "newpkg")
+  expect_error(base_r_split(built), "no package owns: .*/build/library/newpkg/R/newpkg$")
+})
+
+test_that("R code with no file name stops the run too", {
+  fake <- fake_base_r(withr::local_tempdir(), r = list("src/library/stats/R/f.R" = f_src), tests = "f(TRUE)", examples = "1")
+  attr(fake$tests[[1]]$srcref, "srcfile")$filename <- ""
+  expect_error(base_r_split(fake$tests), "no package owns: code with no file name, of f$")
+})
