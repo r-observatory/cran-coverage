@@ -268,3 +268,107 @@ test_that("a base package whose check stopped before its tests is blamed, and ot
   expect_identical(got$tests, "grid")
   expect_identical(got$general, c("MASS.Rcheck/00check.log", "splines.Rcheck/00check.log"))
 })
+
+test_that("R code that R's build joined into one file is counted under its own files and their line numbers", {
+  for (package in c("tcltk", "splines")) {
+    cov <- fake_joined_package(withr::local_tempdir(), joined_sources, "a(TRUE); b()", package)
+    expect_match(unique(covr:::display_name(cov)), sprintf("/build/library/%s/R/%s$", package, package))
+
+    got <- base_r_split(cov)
+    expect_identical(got$unowned, character())
+    lines <- covr::tally_coverage(got$by_package[[package]], by = "line")
+    expect_equal(lines[order(lines$filename, lines$line), c("filename", "functions", "line", "value")],
+                 data.frame(filename = rep(c("R/a.R", "R/b.R", "R/unix/zzz.R"), c(3, 2, 1)),
+                            functions = rep(c("a", "b", "z"), c(3, 2, 1)),
+                            line = c(4, 5, 7, 5, 6, 3), value = c(1, 1, 0, 1, 1, 0)),
+                 ignore_attr = "row.names")
+    expect_identical(lengths(got$by_package)[[package]], length(cov))
+  }
+})
+
+test_that("a joined package's row, files and functions come from its own files", {
+  root <- withr::local_tempdir()
+  tests <- fake_joined_package(root, joined_sources, "a(TRUE); b()")
+  examples <- fake_joined_package(withr::local_tempdir(), joined_sources, "z(1)")
+  got <- base_r_rows(examples, tests,
+                     info = list(packages = setdiff(BASE_R_PACKAGES, "datasets"), excluded = list(tcltk = c("p", "q")),
+                                 no_srcref = character()),
+                     failures = list(examples = character(), tests = character(), general = character()),
+                     meta = list(r_version = "4.6.2", run_seconds = 1))
+  tk <- got$summary[got$summary$package == "tcltk", ]
+  expect_equal(c(tk$lines_total, tk$lines_covered), c(6, 4))
+  expect_equal(tk$line_pct, 100 * 4 / 6, tolerance = 1e-5)
+  expect_equal(tk$coverage_examples_pct, 100 / 6, tolerance = 1e-5)
+  expect_identical(tk$functions_not_measured, 2L)
+  expect_identical(got$file$file, c("R/a.R", "R/b.R", "R/unix/zzz.R"))
+  expect_equal(got$file$lines_covered, c(2, 2, 0))
+  expect_identical(paste(got$func$file, got$func$label), c("R/a.R a", "R/b.R b", "R/unix/zzz.R z"))
+  expect_identical(got$unowned, character())
+})
+
+test_that("splitting a joined package leaves covr's object as it was", {
+  cov <- fake_joined_package(withr::local_tempdir(), joined_sources, "a(TRUE); b()")
+  seen <- function(cov) lapply(unclass(cov), function(e) {
+    srcfile <- attr(e$srcref, "srcfile")
+    list(as.integer(e$srcref), srcfile$filename, srcfile$lines, e$value, e$functions)
+  })
+  before <- seen(cov)
+  first <- base_r_split(cov)
+  expect_identical(seen(cov), before)
+  expect_identical(seen(base_r_split(cov)$by_package$tcltk), seen(first$by_package$tcltk))
+})
+
+test_that("a joined file that doesn't match R's sources stops the run and names the file", {
+  root <- withr::local_tempdir()
+  cov <- fake_joined_package(root, joined_sources, "b()")
+  b <- file.path(root, "src/src/library/tcltk/R/b.R")
+  joined <- "build/library/tcltk/R/tcltk doesn't match R's sources"
+
+  writeLines(sub("y [+] 1", "y + 2", joined_sources[["b.R"]]), b)               # another line 6
+  expect_error(base_r_split(cov), paste0(joined, ": its line 19 is not line 6 of src/library/tcltk/R/b.R"))
+  writeLines(c(joined_sources[["b.R"]], "# more"), b)                            # a line the join doesn't have
+  expect_error(base_r_split(cov), paste0(joined, ": its line 21 is not line 8 of src/library/tcltk/R/b.R"))
+  writeLines(joined_sources[["b.R"]][-7], b)                                     # a line the source doesn't have
+  expect_error(base_r_split(cov), paste0(joined, ": its line 20, after src/library/tcltk/R/b.R, begins no file of src/library/tcltk/R"))
+  file.remove(b)
+  expect_error(base_r_split(cov), paste0(joined, ": its line 14, after src/library/tcltk/R/unix/zzz.R, begins no file of src/library/tcltk/R"))
+})
+
+test_that("a joined file that two of R's sources could begin is not guessed at", {
+  twin <- list("twin.R" = joined_sources[["b.R"]])
+  cov <- fake_joined_package(withr::local_tempdir(), joined_sources, "b()", extra = twin)
+  expect_error(base_r_split(cov), "line 14 begins src/library/tcltk/R/b.R and src/library/tcltk/R/twin.R alike")
+  # R on Windows has its own files, which no build here joins.
+  cov <- fake_joined_package(withr::local_tempdir(), joined_sources, "b()",
+                             extra = list("windows/zzz.R" = joined_sources[["unix/zzz.R"]]))
+  expect_length(base_r_split(cov)$by_package$tcltk, length(cov))
+})
+
+test_that("the split of a joined package is held to covr's own line counts", {
+  cov <- fake_joined_package(withr::local_tempdir(), joined_sources, "a(TRUE); b()")
+  env <- environment(base_r_split)
+  real <- get("base_r_unjoin", envir = env)
+  # Each entry one line below its own: some then fall on braces, which covr doesn't count.
+  assign("base_r_unjoin", function(...) {
+    own <- real(...)
+    own$entries[] <- lapply(own$entries, function(e) {
+      e$srcref <- srcref(attr(e$srcref, "srcfile"), as.integer(e$srcref) + c(1L, 0L, 1L, 0L, 0L, 0L, 1L, 1L))
+      e
+    })
+    own
+  }, envir = env)
+  withr::defer(assign("base_r_unjoin", real, envir = env))
+  expect_error(base_r_split(cov), "splitting changed covr's count of tcltk's lines: 6 lines, 4 run, before")
+})
+
+test_that("a saved run is split with R's sources from another folder", {
+  root <- withr::local_tempdir()
+  cov <- fake_joined_package(root, joined_sources, "a(TRUE); b()")
+  file.rename(file.path(root, "src"), file.path(root, "elsewhere"))
+  expect_error(base_r_split(cov), "doesn't match R's sources")
+  expect_length(base_r_split(cov, file.path(root, "elsewhere"))$by_package$tcltk, length(cov))
+  rows <- base_r_rows(cov, cov, info = list(packages = "tcltk", excluded = list(), no_srcref = character()),
+                      failures = list(examples = character(), tests = character(), general = character()),
+                      meta = list(r_version = "4.6.2", run_seconds = 1), source_dir = file.path(root, "elsewhere"))
+  expect_equal(rows$summary$lines_total[rows$summary$package == "tcltk"], 6)
+})

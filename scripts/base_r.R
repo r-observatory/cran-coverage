@@ -60,22 +60,93 @@ base_r_renamed_original <- function(alias, new_name, originals) {
   o
 }
 
+#' Where each source file of `package` begins in `lines`, the text of `joined`, a file that R's
+#' build made of them: line numbers, named by the files' names in R's sources under `source_dir`.
+#'
+#' The text alone decides: from its first line on, exactly one file must agree with it to that
+#' file's last line, and the next one begins after it. Else this stops, and names the file.
+base_r_sections <- function(lines, package, source_dir, joined) {
+  dir <- file.path("src/library", package, "R")
+  files <- list.files(file.path(source_dir, dir), "[.]R$", recursive = TRUE)
+  files <- file.path(dir, files[!startsWith(files, "windows/")])
+  sources <- lapply(stats::setNames(nm = files), function(f) readLines(file.path(source_dir, f), warn = FALSE))
+  sources <- sources[lengths(sources) > 0L]
+  no_match <- function(...) stop(joined, " doesn't match R's sources: ", sprintf(...), call. = FALSE)
+
+  starts <- integer()
+  at <- 1L
+  while (at <= length(lines)) {
+    left <- sources[setdiff(names(sources), names(starts))]
+    agree <- vapply(left, function(s) {
+      same <- lines[seq(at, length.out = length(s))] == s
+      as.integer(sum(cumprod(same %in% TRUE)))
+    }, integer(1))
+    whole <- names(left)[agree == lengths(left)]
+    if (length(whole) > 1L) no_match("its line %d begins %s alike", at, paste(whole, collapse = " and "))
+    if (!length(whole)) {
+      near <- which.max(agree)
+      if (any(agree > 0L)) no_match("its line %d is not line %d of %s", at + agree[near], agree[near] + 1L, names(left)[near])
+      after <- if (length(starts)) sprintf(", after %s,", names(starts)[length(starts)]) else ""
+      no_match("its line %d%s begins no file of %s", at, after, dir)
+    }
+    starts[whole] <- at
+    at <- at + length(left[[whole]])
+  }
+  starts
+}
+
+#' covr's entries `x`, of the files `file`, with the R code that R's build joined into one file
+#' given back to its source files, and the files' new names.
+#'
+#' R's build joins a package's R files into one, with a #line directive before each, so covr knows
+#' each function's own file. tcltk's Makefile joins them with cat alone, and covr then knows one
+#' file, <build>/library/tcltk/R/tcltk, and its text. Their order in it is that of ls, which sorts
+#' unix/zzz.R among the others, before utils.R, and puts Tk.R where the build's locale has it. So
+#' base_r_sections() finds them by their text. An entry gets the name and the line numbers it has
+#' in its own file, and a srcfile of that file's lines. covr's srcfile is left as it was.
+base_r_unjoin <- function(x, file, source_dir) {
+  pattern <- "^(.*/)?library/([^/]+)/R/\\2$"
+  joined_files <- unique(file[grepl(pattern, file)])
+  for (joined in joined_files[sub(pattern, "\\2", joined_files) %in% BASE_R_PACKAGES]) {
+    entries <- which(file == joined)
+    srcfile <- base_r_copy_srcfile(attr(x[[entries[1]]]$srcref, "srcfile"))
+    lines <- getSrcLines(srcfile, 1, Inf)
+    starts <- base_r_sections(lines, sub(pattern, "\\2", joined), source_dir, joined)
+    ends <- c(starts[-1] - 1L, length(lines))
+    sections <- Map(function(name, from, to) srcfilecopy(name, lines[from:to]), names(starts), starts, ends)
+    for (i in entries) {
+      at <- as.integer(x[[i]]$srcref)
+      section <- findInterval(at[1], starts)
+      line_numbers <- c(1L, 3L, 7L, 8L)         # first and last line, and the same two as parsed
+      at[line_numbers] <- at[line_numbers] - starts[[section]] + 1L
+      x[[i]]$srcref <- srcref(sections[[section]], at)
+      file[i] <- names(starts)[section]
+    }
+  }
+  list(entries = x, file = file)
+}
+
 #' covr's coverage of R as one coverage object per base package, each file renamed as
 #' base_r_rename() gives it, and the files that belong to no package.
 #'
 #' Each file gets a fresh srcfile with its new name. covr's relocate_line_coverages() renames the
 #' srcfile in place, but the entries of one file share it, and the caller's object would change too.
 #' R builds each package's R code as one all.R of #line sections, so the functions of a file have
-#' an alias of it; its copy gets a copy of all.R whose directives give the new name.
+#' an alias of it; its copy gets a copy of all.R whose directives give the new name. R code joined
+#' without #line directives goes to its own files first, by base_r_unjoin(), which reads R's
+#' sources in `source_dir`.
 #'
 #' Stops if a package's lines, or its lines run, differ from covr's count of the same entries
 #' before the split: then the figures would be wrong.
-base_r_split <- function(cov) {
+base_r_split <- function(cov, source_dir = attr(cov, "root")) {
   x <- unclass(cov)
   file <- vapply(x, function(e) {
     f <- attr(e$srcref, "srcfile")$filename
     if (length(f)) f else ""
   }, character(1), USE.NAMES = FALSE)
+  own <- base_r_unjoin(x, file, source_dir)
+  x <- own$entries
+  file <- own$file
   rel <- base_r_relative(file, attr(cov, "root"))
   owner <- base_r_owner(rel)
   renamed <- base_r_rename(rel, owner)
@@ -113,9 +184,10 @@ base_r_split <- function(cov) {
 
 #' One summary row per base package from R's examples and R's tests, with its files and
 #' functions, and the files no package owns. See the interface in the base-R coverage plan.
-base_r_rows <- function(examples, tests, info, failures, meta) {
-  ex <- base_r_split(examples)
-  te <- base_r_split(tests)
+#' `source_dir` is R's source folder, for a saved run whose own is no longer there.
+base_r_rows <- function(examples, tests, info, failures, meta, source_dir = attr(tests, "root")) {
+  ex <- base_r_split(examples, source_dir)
+  te <- base_r_split(tests, source_dir)
   fp <- coverage_fingerprint()
   measured <- function(p) p == "datasets" || p %in% info$packages
   na_if_nan <- function(row) {

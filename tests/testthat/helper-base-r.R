@@ -58,3 +58,37 @@ fake_line_package <- function(root) {
   attr(cov, "root") <- root
   cov
 }
+
+#' covr's coverage of a base package whose R code R's build joined with cat alone, without #line
+#' directives, as tcltk's Makefile does. covr then knows one R file,
+#' <build>/library/<package>/R/<package>, and its text. `sources` maps each file of the package's R
+#' folder to its lines, in the order they are joined; `extra` files are there and not joined. The
+#' sources are under `root`/src and the build under `root`/build.
+fake_joined_package <- function(root, sources, test, package = "tcltk", extra = list()) {
+  root <- normalizePath(root)
+  src <- file.path(root, "src")
+  all_files <- c(sources, extra)
+  for (f in names(all_files)) {
+    path <- file.path(src, "src/library", package, "R", f)
+    dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
+    writeLines(all_files[[f]], path)
+  }
+  joined <- file.path(root, "build/library", package, "R", package)
+  dir.create(dirname(joined), recursive = TRUE)
+  writeLines(unlist(sources, use.names = FALSE), joined)
+  env <- new.env()
+  sys.source(joined, env, keep.source = TRUE)
+  test_file <- tempfile(fileext = ".R")
+  on.exit(unlink(test_file))
+  writeLines(test, test_file)
+  cov <- covr::environment_coverage(env, test_file)
+  attr(cov, "root") <- src
+  cov
+}
+
+#' Three files as fake_joined_package() joins them, in the order R's build gave tcltk's: ls sorts
+#' unix/zzz.R among the others, not after them.
+joined_sources <- list(
+  "a.R" = c("#  File a.R", "", "a <- function(x) {", "  if (x) {", '    "yes"', "  } else {", '    "no"', "  }", "}"),
+  "unix/zzz.R" = c("#  File zzz.R", "z <- function(v) {", "  v * 2", "}"),
+  "b.R" = c("#  File b.R", "", "# two lines", "b <- function() {", "  y <- 1", "  y + 1", "}"))
