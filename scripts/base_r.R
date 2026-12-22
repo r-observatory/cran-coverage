@@ -60,25 +60,103 @@ base_r_renamed_original <- function(alias, new_name, originals) {
   o
 }
 
+#' Where each source file of `package` begins in `lines`, the text of `joined`, a file that R's
+#' build made of them: line numbers, named by the files' names in R's sources under `source_dir`.
+#'
+#' The text alone decides: from its first line on, exactly one file must agree with it to that
+#' file's last line, and the next one begins after it. Else this stops, and names the file.
+base_r_sections <- function(lines, package, source_dir, joined) {
+  dir <- file.path("src/library", package, "R")
+  files <- list.files(file.path(source_dir, dir), "[.]R$", recursive = TRUE)
+  files <- file.path(dir, files[!startsWith(files, "windows/")])
+  sources <- lapply(stats::setNames(nm = files), function(f) readLines(file.path(source_dir, f), warn = FALSE))
+  sources <- sources[lengths(sources) > 0L]
+  no_match <- function(...) stop(joined, " doesn't match R's sources: ", sprintf(...), call. = FALSE)
+
+  starts <- integer()
+  at <- 1L
+  while (at <= length(lines)) {
+    left <- sources[setdiff(names(sources), names(starts))]
+    agree <- vapply(left, function(s) {
+      same <- lines[seq(at, length.out = length(s))] == s
+      as.integer(sum(cumprod(same %in% TRUE)))
+    }, integer(1))
+    whole <- names(left)[agree == lengths(left)]
+    if (length(whole) > 1L) no_match("its line %d begins %s alike", at, paste(whole, collapse = " and "))
+    if (!length(whole)) {
+      near <- which.max(agree)
+      if (any(agree > 0L)) no_match("its line %d is not line %d of %s", at + agree[near], agree[near] + 1L, names(left)[near])
+      after <- if (length(starts)) sprintf(", after %s,", names(starts)[length(starts)]) else ""
+      no_match("its line %d%s begins no file of %s", at, after, dir)
+    }
+    starts[whole] <- at
+    at <- at + length(left[[whole]])
+  }
+  starts
+}
+
+#' covr's entries `x`, of the files `file`, with the R code that R's build joined into one file
+#' given back to its source files, and the files' new names.
+#'
+#' R's build joins a package's R files into one, with a #line directive before each, so covr knows
+#' each function's own file. tcltk's Makefile joins them with cat alone, and covr then knows one
+#' file, <build>/library/tcltk/R/tcltk, and its text. Their order in it is that of ls, which sorts
+#' unix/zzz.R among the others, before utils.R, and puts Tk.R where the build's locale has it. So
+#' base_r_sections() finds them by their text. An entry gets the name and the line numbers it has
+#' in its own file, and a srcfile of that file's lines. covr's srcfile is left as it was.
+base_r_unjoin <- function(x, file, source_dir) {
+  pattern <- "^(.*/)?library/([^/]+)/R/\\2$"
+  joined_files <- unique(file[grepl(pattern, file)])
+  for (joined in joined_files[sub(pattern, "\\2", joined_files) %in% BASE_R_PACKAGES]) {
+    entries <- which(file == joined)
+    lines <- getSrcLines(attr(x[[entries[1]]]$srcref, "srcfile"), 1, Inf)
+    starts <- base_r_sections(lines, sub(pattern, "\\2", joined), source_dir, joined)
+    ends <- c(starts[-1] - 1L, length(lines))
+    sections <- Map(function(name, from, to) srcfilecopy(name, lines[from:to]), names(starts), starts, ends)
+    for (i in entries) {
+      at <- as.integer(x[[i]]$srcref)
+      section <- findInterval(at[1], starts)
+      line_numbers <- c(1L, 3L, 7L, 8L)         # first and last line, and the same two as parsed
+      at[line_numbers] <- at[line_numbers] - starts[[section]] + 1L
+      x[[i]]$srcref <- srcref(sections[[section]], at)
+      file[i] <- names(starts)[section]
+    }
+  }
+  list(entries = x, file = file)
+}
+
 #' covr's coverage of R as one coverage object per base package, each file renamed as
-#' base_r_rename() gives it, and the files that belong to no package.
+#' base_r_rename() gives it, and the compiled files that belong to no package.
 #'
 #' Each file gets a fresh srcfile with its new name. covr's relocate_line_coverages() renames the
 #' srcfile in place, but the entries of one file share it, and the caller's object would change too.
 #' R builds each package's R code as one all.R of #line sections, so the functions of a file have
-#' an alias of it; its copy gets a copy of all.R whose directives give the new name.
+#' an alias of it; its copy gets a copy of all.R whose directives give the new name. R code joined
+#' without #line directives goes to its own files first, by base_r_unjoin(), which reads R's
+#' sources in `source_dir`.
 #'
-#' Stops if a package's lines, or its lines run, differ from covr's count of the same entries
-#' before the split: then the figures would be wrong.
-base_r_split <- function(cov) {
+#' Stops if R code belongs to no package: no row would count it. Stops too if a package's lines, or
+#' its lines run, differ from covr's count of the same entries before the split: then the figures
+#' would be wrong.
+base_r_split <- function(cov, source_dir = attr(cov, "root")) {
   x <- unclass(cov)
   file <- vapply(x, function(e) {
     f <- attr(e$srcref, "srcfile")$filename
     if (length(f)) f else ""
   }, character(1), USE.NAMES = FALSE)
+  own <- base_r_unjoin(x, file, source_dir)
+  x <- own$entries
+  file <- own$file
   rel <- base_r_relative(file, attr(cov, "root"))
   owner <- base_r_owner(rel)
   renamed <- base_r_rename(rel, owner)
+  # By the file's extension: .is_compiled_file() takes a name under src/ for a package's own src/.
+  lost <- which(is.na(owner) & !.is_compiled_file(basename(rel)))
+  if (length(lost)) {
+    functions <- vapply(x[lost], function(e) c(e$functions, "no function")[1], character(1))
+    code <- ifelse(nzchar(rel[lost]), rel[lost], paste("code with no file name, of", functions))
+    stop("covr counted R code that no package owns: ", paste(unique(code), collapse = ", "), call. = FALSE)
+  }
 
   owned <- which(!is.na(owner))
   files <- unique(file[owned])
@@ -113,9 +191,10 @@ base_r_split <- function(cov) {
 
 #' One summary row per base package from R's examples and R's tests, with its files and
 #' functions, and the files no package owns. See the interface in the base-R coverage plan.
-base_r_rows <- function(examples, tests, info, failures, meta) {
-  ex <- base_r_split(examples)
-  te <- base_r_split(tests)
+#' `source_dir` is R's source folder, for a saved run whose own is no longer there.
+base_r_rows <- function(examples, tests, info, failures, meta, source_dir = attr(tests, "root")) {
+  ex <- base_r_split(examples, source_dir)
+  te <- base_r_split(tests, source_dir)
   fp <- coverage_fingerprint()
   measured <- function(p) p == "datasets" || p %in% info$packages
   na_if_nan <- function(row) {
@@ -204,7 +283,8 @@ base_r_check_steps <- function(codes) {
   invisible(TRUE)
 }
 
-#' The run's summary in Markdown, for the job summary and the release asset base-r-summary.md.
+#' The run's summary in Markdown, for the job summary and the release asset base-r-summary.md. Of the
+#' files no package owns it names every R file and the first 20 compiled ones.
 base_r_summary <- function(rows, failures, unowned, info) {
   s <- rows$summary
   pct <- function(x) ifelse(is.na(x), "", sprintf("%.1f%%", x))
@@ -214,12 +294,13 @@ base_r_summary <- function(rows, failures, unowned, info) {
                      pct(s$coverage_examples_pct), pct(s$compiled_line_pct),
                      ifelse(is.na(s$functions_not_measured), "", s$functions_not_measured)))
   general <- if (length(failures$general)) paste0("- `", failures$general, "`") else "None."
-  shown <- utils::head(unowned, 20L)
+  compiled <- .is_compiled_file(basename(unowned))
+  shown <- c(unowned[!compiled], utils::head(unowned[compiled], 20L))
   c("## Coverage of R's own packages", "", table, "",
     "### R's general failures", "", general, "",
     "### Files no package owns", "",
     sprintf("%d %s, left out of every row.", length(unowned), if (length(unowned) == 1L) "file" else "files"),
-    if (length(shown)) c("", paste0("- `", shown, "`"), if (length(unowned) > 20L) "- ..."),
+    if (length(shown)) c("", paste0("- `", shown, "`"), if (length(unowned) > length(shown)) "- ..."),
     "", sprintf("Functions covr could not byte-compile: %d.", length(info$uncompiled)))
 }
 
@@ -251,6 +332,15 @@ base_r_combine <- function(code, compiled, source_dir) {
   x
 }
 
+#' Saves `object` as `path`, which appears only once it is written in full: a run killed while it
+#' writes leaves <path>.part.
+base_r_save <- function(object, path) {
+  part <- paste0(path, ".part")
+  saveRDS(object, part)
+  if (!file.rename(part, path)) stop("could not name ", path, call. = FALSE)
+  invisible(path)
+}
+
 #' The base-R run's two steps that the built R runs, from scripts/base_r_run.R:
 #'
 #' - `compiled <source_dir> <build_dir> <out.rds>`: the compiled coverage of the run that just
@@ -259,7 +349,9 @@ base_r_combine <- function(code, compiled, source_dir) {
 #'   examples (R code in `<traces_dir>/examples`, compiled code from the compiled step's
 #'   `<traces_dir>/examples-compiled.rds`) and of R's tests (`<traces_dir>/tests`, and the counts
 #'   in the build now), R's failing checks, and from them `list(rows, unowned, summary_md)` in
-#'   out.rds. Each run's coverage goes beside it, as coverage-examples.rds and coverage-tests.rds.
+#'   out.rds. What the rows are made of goes beside it, each file as soon as it is made: info.rds,
+#'   coverage-examples.rds, coverage-tests.rds and failures.rds. So a run whose split stops can be
+#'   split again by base_r_rows(), without measuring for hours.
 #'
 #' The rows' version is the running R's, the R that was built. BASE_R_RUN_SECONDS, when set, is
 #' the time the run took.
@@ -280,17 +372,20 @@ base_r_run <- function(args, code_coverage = covr::base_r_code_coverage,
          "       base_r_run.R collect <source_dir> <build_dir> <traces_dir> <info.rds> <out.rds>", call. = FALSE)
   }
   source_dir <- args[2]; build_dir <- args[3]; traces <- args[4]; out <- args[6]
+  beside <- function(name) file.path(dirname(out), name)
   info <- readRDS(args[5])
+  base_r_save(info, beside("info.rds"))
   examples <- base_r_combine(code_coverage(file.path(traces, "examples"), source_dir),
                              readRDS(file.path(traces, "examples-compiled.rds")), source_dir)
+  base_r_save(examples, beside("coverage-examples.rds"))
   tests <- base_r_combine(code_coverage(file.path(traces, "tests"), source_dir),
                           compiled_coverage(build_dir, source_dir), source_dir)
+  base_r_save(tests, beside("coverage-tests.rds"))
   failures <- base_r_failures(file.path(build_dir, "tests"))
+  base_r_save(failures, beside("failures.rds"))
   seconds <- suppressWarnings(as.numeric(Sys.getenv("BASE_R_RUN_SECONDS")))
   rows <- base_r_rows(examples, tests, info, failures,
                       meta = list(r_version = as.character(getRversion()), run_seconds = seconds))
-  saveRDS(examples, file.path(dirname(out), "coverage-examples.rds"))
-  saveRDS(tests, file.path(dirname(out), "coverage-tests.rds"))
   saveRDS(list(rows = rows, unowned = rows$unowned,
                summary_md = base_r_summary(rows, failures, rows$unowned, info)), out)
   invisible(out)

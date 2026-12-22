@@ -15,7 +15,7 @@ workflow_step <- function(name) {
 
 run_step <- function(name, code) {
   root <- withr::local_tempdir()
-  for (d in c("bin", "src", "build/bin", "build/tests", "traces")) dir.create(file.path(root, d), recursive = TRUE)
+  for (d in c("bin", "src", "build/bin", "build/tests", "traces", "out")) dir.create(file.path(root, d), recursive = TRUE)
   stub <- function(path, ...) {
     writeLines(c("#!/bin/bash", ...), file.path(root, path))
     Sys.chmod(file.path(root, path), "755")
@@ -35,7 +35,8 @@ run_step <- function(name, code) {
     withr::with_dir(root, suppressWarnings(system2(
       "bash", c("--noprofile", "--norc", "-e", "-o", "pipefail", script), stdout = FALSE, stderr = FALSE))))
   read <- function(f) if (file.exists(file.path(root, f))) readLines(file.path(root, f)) else character()
-  list(status = status, steps = read("steps.tsv"), env = read("env"), make = read("make.txt"))
+  list(status = status, steps = read("steps.tsv"), env = read("env"), make = read("make.txt"),
+       out_steps = read("out/steps.tsv"))
 }
 
 test_that("a failing check in R's tests is recorded, and the step goes on to the collection", {
@@ -65,4 +66,41 @@ test_that("a build, an instrumentation or a collection that fails leaves its exi
 test_that("a package's tests go on after the first that fails", {
   # R CMD check stops at the first by default, and the files after it would count as code no test ran.
   expect_match(run_step("R's tests", 0L)$make, "--no-stop-on-test-error", fixed = TRUE)
+})
+
+#' The artifacts the measure job keeps, by name: each with the condition it is kept under, whether it
+#' comes after the shard is made, and its files.
+kept_artifacts <- function() {
+  steps <- yaml::read_yaml(test_path("..", "..", ".github", "workflows", "base-r.yml"))$jobs$measure$steps
+  name <- vapply(steps, function(s) c(s$name, "")[1], character(1))
+  uploads <- which(vapply(steps, function(s) grepl("^actions/upload-artifact@", c(s$uses, "")[1]), logical(1)))
+  kept <- lapply(uploads, function(i) list(condition = steps[[i]][["if"]], after_shard = i > which(name == "The base-R shard"),
+                                           files = strsplit(trimws(steps[[i]]$with$path), "\\s+")[[1]]))
+  stats::setNames(kept, vapply(steps[uploads], function(s) s$with$name, character(1)))
+}
+
+test_that("the artifact that is published is kept only when every step before it succeeded", {
+  kept <- kept_artifacts()
+  expect_null(kept[["base-r"]]$condition)                    # GitHub's default: success()
+  expect_true(kept[["base-r"]]$after_shard)
+  expect_identical(kept[["base-r"]]$files, file.path("out", c("cran-coverage.db", "base-r-summary.md",
+                                                              "coverage-examples.rds", "coverage-tests.rds")))
+})
+
+test_that("a run that stops keeps what it measured in an artifact of its own, which nothing publishes", {
+  stopped <- kept_artifacts()[["base-r-stopped"]]
+  expect_identical(stopped$condition, "${{ !success() }}")
+  expect_true(stopped$after_shard)
+  # What the collect step leaves beside its rows, as test-base-r.R shows, and the steps' times and exit codes.
+  expect_setequal(stopped$files, file.path("out", c("coverage-examples.rds", "coverage-tests.rds", "info.rds",
+                                                    "failures.rds", "steps.tsv")))
+  jobs <- yaml::read_yaml(test_path("..", "..", ".github", "workflows", "base-r.yml"))$jobs
+  taken <- Filter(function(s) grepl("^actions/download-artifact@", c(s$uses, "")[1]), jobs$publish$steps)
+  expect_identical(vapply(taken, function(s) s$with$name, character(1)), "base-r")
+})
+
+test_that("a collection that stops leaves every step's time and exit code beside the coverage", {
+  got <- run_step("Collect", 1L)
+  expect_identical(got$status, 1L)
+  expect_match(got$out_steps, "^collect [0-9]+ 1$")
 })
