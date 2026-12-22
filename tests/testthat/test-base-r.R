@@ -1,0 +1,270 @@
+test_that("each file goes to the package whose folder holds it", {
+  f <- c("src/library/stats/R/lm.R", "src/library/stats/src/loessc.c", "src/library/stats/R/unix/sysx.R",
+         "src/main/eval.c", "src/nmath/dnorm.c", "src/appl/dqrdc2.f", "src/unix/sys-std.c",
+         "src/library/grDevices/src/cairo/cairoFns.c", "src/library/translations/R/x.R",
+         "src/modules/lapack/Lapack.c", "src/include/Defn.h", "src/extra/tre/tre-compile.c")
+  o <- base_r_owner(f)
+  expect_identical(o, c("stats", "stats", "stats", "base", "base", "base", "base", "grDevices", NA, NA, NA, NA))
+  expect_identical(base_r_rename(f[1:8], o[1:8]),
+                   c("R/lm.R", "src/loessc.c", "R/unix/sysx.R", "src/main/eval.c", "src/nmath/dnorm.c",
+                     "src/appl/dqrdc2.f", "src/unix/sys-std.c", "src/cairo/cairoFns.c"))
+})
+
+test_that("covr's absolute names and relative names give the same packages", {
+  expect_identical(base_r_owner(base_r_relative("/b/R-4.6.2/src/library/utils/R/head.R", "/b/R-4.6.2")), "utils")
+  expect_identical(base_r_relative("src/library/utils/R/head.R", "/b/R-4.6.2"), "src/library/utils/R/head.R")
+})
+
+f_src <- "f <- function(x) {\n  if (x) {\n    1\n  } else {\n    2\n  }\n}\n"
+
+test_that("one row for each of the 14, with R's tests and R's examples as two figures", {
+  for (absolute in c(TRUE, FALSE)) {
+    run <- fake_base_r(withr::local_tempdir(), r = list("src/library/stats/R/f.R" = f_src),
+                       tests = "f(TRUE)", examples = "f(TRUE); f(FALSE)",
+                       compiled = list("src/main/eval.c" = list(examples = c(1, 1), tests = c(1, 0)),
+                                       "src/modules/lapack/Lapack.c" = list(examples = 1, tests = 1)),
+                       absolute = absolute)
+    got <- base_r_rows(run$examples, run$tests,
+                       info = list(packages = setdiff(BASE_R_PACKAGES, "datasets"),
+                                   excluded = list(stats = c("g", "h")), no_srcref = "k"),
+                       failures = list(examples = character(), tests = character(), general = character()),
+                       meta = list(r_version = "4.6.2", run_seconds = 1))
+    s <- got$summary
+    expect_setequal(s$package, BASE_R_PACKAGES)
+    st <- s[s$package == "stats", ]
+    expect_identical(c(st$version, st$catalogue, st$covr_status), c("4.6.2", "r", "ok"))
+    expect_equal(st$coverage_examples_pct, 100)
+    expect_equal(st$line_pct, 200 / 3, tolerance = 0.01)
+    expect_identical(st$functions_not_measured, 2L)
+    b <- s[s$package == "base", ]
+    expect_equal(c(b$compiled_lines_total, b$compiled_lines_covered), c(2, 1))   # eval.c only; Lapack.c is no package's
+    expect_identical(b$functions_not_measured, 1L)
+    expect_identical(got$unowned, "src/modules/lapack/Lapack.c")
+    expect_identical(unique(got$file$file[got$file$package == "stats"]), "R/f.R")
+  }
+})
+
+test_that("datasets has nothing to measure, and a package covr did not instrument has no figure", {
+  run <- fake_base_r(withr::local_tempdir(), r = list("src/library/stats/R/f.R" = f_src),
+                     tests = "f(TRUE)", examples = "f(TRUE)", compiled = list())
+  s <- base_r_rows(run$examples, run$tests,
+                   info = list(packages = setdiff(BASE_R_PACKAGES, c("datasets", "tcltk")), excluded = list(), no_srcref = character()),
+                   failures = list(examples = "utils", tests = character(), general = "reg-tests-1d"),
+                   meta = list(r_version = "4.6.2", run_seconds = 1))$summary
+  d <- s[s$package == "datasets", ]
+  expect_identical(d$covr_status, "ok")
+  expect_equal(d$lines_total, 0)
+  expect_true(is.na(d$line_pct))
+  tk <- s[s$package == "tcltk", ]
+  expect_identical(tk$covr_status, "covr_error")
+  expect_match(tk$fail_reason, "covr did not instrument tcltk")
+  expect_true(is.na(tk$line_pct))
+  u <- s[s$package == "utils", ]
+  expect_identical(u$covr_status, "test_error")
+  expect_false(u$tests_passed)
+  expect_match(u$fail_reason, "examples")
+  expect_false(any(grepl("reg-tests", s$fail_reason)))        # R's general tests are blamed on no package
+})
+
+test_that("splitting leaves covr's object as it was, so it can be split again", {
+  run <- fake_base_r(withr::local_tempdir(), r = list("src/library/stats/R/f.R" = f_src,
+                                                      "src/library/stats/R/g.R" = "g <- function() 1\n"),
+                     tests = "f(TRUE); g()", examples = "f(TRUE)")
+  before <- covr:::display_name(run$tests)
+  first <- base_r_split(run$tests)
+  expect_identical(covr:::display_name(run$tests), before)
+  expect_identical(base_r_split(run$tests)$by_package$stats |> covr:::display_name() |> unique() |> sort(),
+                   c("R/f.R", "R/g.R"))
+  expect_identical(covr:::display_name(first$by_package$stats), covr:::display_name(base_r_split(run$tests)$by_package$stats))
+})
+
+test_that("a failure is blamed on a package only when it is that package's own", {
+  d <- withr::local_tempdir()
+  dir.create(file.path(d, "Examples")); dir.create(file.path(d, "stats.Rcheck/tests"), recursive = TRUE)
+  file.create(file.path(d, c("Examples/utils-Ex.Rout.fail", "stats.Rcheck/tests/nls.Rout.fail",
+                             "reg-tests-1d.Rout.fail", "Examples/base-Ex.Rout")))
+  expect_identical(base_r_failures(d), list(examples = "utils", tests = "stats", general = "reg-tests-1d.Rout.fail"))
+})
+
+test_that("a step that hit its time limit stops the run, a failing check does not", {
+  expect_error(base_r_check_steps(c(build = 0L, instrument = 0L, examples = 2L, tests = 124L, collect = 0L)),
+               "did not finish: tests")
+  expect_error(base_r_check_steps(c(build = 2L, instrument = 0L, examples = 0L, tests = 0L, collect = 0L)), "build")
+  expect_true(base_r_check_steps(c(build = 0L, instrument = 0L, examples = 2L, tests = 2L, collect = 0L)))
+})
+
+test_that("the summary lists R's general failures and the unowned files", {
+  md <- base_r_summary(rows = list(summary = data.frame(package = "stats", covr_status = "ok", line_pct = 70,
+                                                       coverage_examples_pct = 40, compiled_line_pct = 60,
+                                                       functions_not_measured = 2L)),
+                       failures = list(examples = character(), tests = character(), general = "reg-tests-1d.Rout.fail"),
+                       unowned = "src/modules/lapack/Lapack.c", info = list(uncompiled = "z"))
+  expect_true(any(grepl("reg-tests-1d.Rout.fail", md, fixed = TRUE)))
+  expect_true(any(grepl("src/modules/lapack/Lapack.c", md, fixed = TRUE)))
+})
+
+test_that("a recommended package's failing check is R's general failure, not lost", {
+  d <- withr::local_tempdir()
+  dir.create(file.path(d, "MASS.Rcheck/tests"), recursive = TRUE)
+  dir.create(file.path(d, "Examples"))
+  file.create(file.path(d, c("MASS.Rcheck/tests/scripts.Rout.fail", "Examples/MASS-Ex.Rout.fail")))
+  expect_identical(base_r_failures(d), list(examples = character(), tests = character(),
+                                            general = c("Examples/MASS-Ex.Rout.fail", "MASS.Rcheck/tests/scripts.Rout.fail")))
+})
+
+test_that("a step with no exit code stops the run", {
+  expect_error(base_r_check_steps(c(build = 0L, instrument = 0L, examples = 0L, tests = 0L, collect = NA)), "collect")
+  expect_error(base_r_check_steps(c(build = 0L, instrument = 0L, examples = 0L, tests = 0L)), "collect")
+})
+
+test_that("a release is due until every base package has its row with the covr in use", {
+  p <- withr::local_tempfile(fileext = ".db")
+  expect_true(base_r_due(p, "4.6.2", "4.1.0"))                                   # no shard yet
+  shard <- shard_with(data.frame(package = BASE_R_PACKAGES, version = "4.6.2", covr_version = "4.1.0", catalogue = "r"))
+  expect_false(base_r_due(shard, "4.6.2", "4.1.0"))
+  expect_true(base_r_due(shard, "4.7.0", "4.1.0"))                               # a new R
+  expect_true(base_r_due(shard, "4.6.2", "4.2.0"))                               # a new covr
+  expect_error(base_r_due(shard, NA_character_, "4.1.0"), "R version")
+})
+
+test_that("a shard missing one base package, or one that can't be read, is due", {
+  shard <- shard_with(data.frame(package = setdiff(BASE_R_PACKAGES, "tcltk"), version = "4.6.2",
+                                 covr_version = "4.1.0", catalogue = "r"))
+  expect_true(base_r_due(shard, "4.6.2", "4.1.0"))
+  junk <- withr::local_tempfile(fileext = ".db")
+  writeLines("not a database", junk)
+  expect_true(base_r_due(junk, "4.6.2", "4.1.0"))
+  expect_error(base_r_due(shard, "4.6.2", ""), "covr version")
+})
+
+test_that("a run's R code and compiled code make one coverage object of R's sources", {
+  root <- withr::local_tempdir()
+  fake <- fake_base_r(root, r = list("src/library/stats/R/a.R" = c("f <- function(x) {", "  x + 1", "}")),
+                      tests = "f(1)", examples = "1")
+  dir.create(file.path(root, "src/library/stats/src"), recursive = TRUE)
+  c_file <- file.path(root, "src/library/stats/src/a.c")
+  writeLines(c("int x;", "int y;"), c_file)
+  compiled <- structure(unclass(covr:::line_coverages(c_file, data.frame(line = 1:2), c(1, 0), c("f_c", "f_c"))),
+                        class = "coverage")
+  both <- base_r_combine(fake$tests, compiled, root)
+  expect_s3_class(both, "coverage")
+  expect_identical(attr(both, "root"), root)
+  expect_length(both, length(fake$tests) + length(compiled))
+  stats <- summarise_coverage(base_r_split(both)$by_package$stats)
+  expect_equal(stats$compiled_line_pct, 50)
+})
+
+test_that("the collect step writes the rows, the unowned files, the summary and each run's coverage", {
+  withr::local_envvar(BASE_R_RUN_SECONDS = "3600")
+  root <- withr::local_tempdir(); build <- withr::local_tempdir(); traces <- withr::local_tempdir()
+  out_dir <- withr::local_tempdir()
+  fake <- fake_base_r(root, r = list("src/library/stats/R/a.R" = c("f <- function(x) {", "  x + 1", "}")),
+                      tests = "f(1)", examples = "1",
+                      compiled = list("src/modules/lapack/Lapack.c" = list(examples = 1, tests = 1)))
+  empty <- structure(list(), class = "coverage")
+  saveRDS(empty, file.path(traces, "examples-compiled.rds"))
+  info <- list(packages = setdiff(BASE_R_PACKAGES, c("datasets", "tcltk")), excluded = list(stats = "pbinom"),
+               no_srcref = character(), uncompiled = character())
+  saveRDS(info, file.path(out_dir, "info.rds"))
+  dir.create(file.path(build, "tests", "Examples"), recursive = TRUE)
+  file.create(file.path(build, "tests", "Examples", "utils-Ex.Rout.fail"))
+  out <- file.path(out_dir, "base-r.rds")
+
+  base_r_run(c("collect", root, build, traces, file.path(out_dir, "info.rds"), out),
+             code_coverage = function(trace_dir, source_dir) fake[[basename(trace_dir)]],
+             compiled_coverage = function(build_dir, source_dir) empty)
+
+  got <- readRDS(out)
+  expect_named(got, c("rows", "unowned", "summary_md"))
+  s <- got$rows$summary
+  status <- stats::setNames(s$covr_status, s$package)
+  expect_identical(s$package, BASE_R_PACKAGES)
+  expect_identical(unname(status[c("stats", "utils", "tcltk", "datasets")]), c("ok", "test_error", "covr_error", "ok"))
+  expect_equal(s$line_pct[s$package == "stats"], 100)
+  expect_identical(unique(s$version), as.character(getRversion()))
+  expect_identical(unique(s$run_seconds), 3600)
+  expect_identical(got$unowned, "src/modules/lapack/Lapack.c")
+  expect_true(any(grepl("src/modules/lapack/Lapack.c", got$summary_md, fixed = TRUE)))
+  expect_true(all(file.exists(file.path(out_dir, c("coverage-examples.rds", "coverage-tests.rds")))))
+})
+
+test_that("the compiled step saves what covr reads of the run that just ended", {
+  out <- withr::local_tempfile(fileext = ".rds")
+  base_r_run(c("compiled", "/r/src", "/r/build", out),
+             compiled_coverage = function(build_dir, source_dir) list(build = build_dir, source = source_dir))
+  expect_identical(readRDS(out), list(build = "/r/build", source = "/r/src"))
+  expect_error(base_r_run("collect"), "usage")
+})
+
+test_that("a package built as R builds it, one file of #line sections, keeps covr's own line counts", {
+  cov <- fake_line_package(withr::local_tempdir())
+  own <- covr::tally_coverage(cov, by = "line")
+  own_f <- own[basename(own$filename) == "f.R", ]
+
+  stats <- base_r_split(cov)$by_package$stats
+  s <- summarise_coverage(stats)
+  expect_equal(s$lines_total, nrow(own))
+  expect_equal(s$line_pct, round(covr::percent_coverage(cov), 4))
+  files <- file_coverage(stats)
+  expect_equal(files$lines_total[files$file == "R/f.R"], nrow(own_f))
+  expect_equal(files$lines_covered[files$file == "R/f.R"], sum(own_f$value > 0))
+})
+
+test_that("the split stops rather than give a package lines covr did not count", {
+  cov <- fake_line_package(withr::local_tempdir())
+  # The split as it was before it renamed all.R's directives: covr then reads the wrong lines.
+  env <- environment(base_r_split)
+  real <- get("base_r_renamed_original", envir = env)
+  assign("base_r_renamed_original", function(alias, new_name, originals) alias$original, envir = env)
+  withr::defer(assign("base_r_renamed_original", real, envir = env))
+  expect_error(base_r_split(cov), "splitting changed covr's count of stats's lines")
+})
+
+test_that("functions not measured are counted once, and not at all for a package covr did not instrument", {
+  fake <- fake_base_r(withr::local_tempdir(), r = list("src/library/base/R/a.R" = "f <- function(x) x + 1"),
+                      tests = "f(1)", examples = "f(1)")
+  info <- list(packages = setdiff(BASE_R_PACKAGES, c("datasets", "tcltk")),
+               excluded = list(base = c("print", "nchar"), tcltk = "tclvalue"),
+               no_srcref = c("nchar", "Recall"), uncompiled = character())
+  rows <- base_r_rows(fake$examples, fake$tests, info,
+                      list(examples = character(), tests = character(), general = character()),
+                      meta = list(r_version = "4.6.2", run_seconds = 1))
+  n <- stats::setNames(rows$summary$functions_not_measured, rows$summary$package)
+  expect_identical(n[["base"]], 3L)
+  expect_identical(n[["tcltk"]], NA_integer_)
+})
+
+test_that("the summary names what it counts", {
+  md <- base_r_summary(rows = list(summary = data.frame(package = "stats", covr_status = "ok", line_pct = 70,
+                                                       coverage_examples_pct = 40, compiled_line_pct = 60,
+                                                       functions_not_measured = 2L)),
+                       failures = list(examples = character(), tests = character(), general = character()),
+                       unowned = "src/modules/lapack/Lapack.c", info = list(uncompiled = c("f", "g")))
+  expect_true(any(grepl("Functions covr could not byte-compile: 2", md, fixed = TRUE)))
+  expect_true(any(grepl("Files no package owns", md, fixed = TRUE)))
+  expect_false(any(grepl("Compiled files", md, fixed = TRUE)))
+})
+
+test_that("the built R reads gcov's counts without forking, so it adds none of its own", {
+  local_mocked_bindings(base_r_compiled_coverage = function(build_dir, source_dir, ..., cores = 1L) cores,
+                        .package = "covr")
+  out <- withr::local_tempfile(fileext = ".rds")
+  base_r_run(c("compiled", "/r/src", "/r/build", out))
+  expect_identical(readRDS(out), 1L)
+})
+
+test_that("a base package whose check stopped before its tests is blamed, and other check errors are listed", {
+  d <- withr::local_tempdir()
+  check_log <- function(pkg, lines) {
+    dir.create(file.path(d, paste0(pkg, ".Rcheck")))
+    writeLines(lines, file.path(d, paste0(pkg, ".Rcheck"), "00check.log"))
+  }
+  check_log("grid", c("* checking whether package 'grid' can be loaded ... ERROR", "Status: 1 ERROR"))
+  check_log("splines", c("* checking tests ...", "  Running 'spline-tst.R'", " OK",
+                         "* checking for detritus in the temp directory ... ERROR", "Status: 1 ERROR"))
+  check_log("stats", c("* checking tests ...", "  Running 'nls.R'", " OK", "* DONE", "Status: OK"))
+  check_log("MASS", c("* checking whether package 'MASS' can be loaded ... ERROR", "Status: 1 ERROR"))
+  got <- base_r_failures(d)
+  expect_identical(got$tests, "grid")
+  expect_identical(got$general, c("MASS.Rcheck/00check.log", "splines.Rcheck/00check.log"))
+})

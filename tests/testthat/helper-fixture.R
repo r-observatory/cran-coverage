@@ -163,3 +163,13 @@ make_bad_byte_pkg <- function() {
              file.path(d, "tests", "byte.R"))
   d
 }
+
+#' A coverage database holding the frame's rows, written by upsert_coverage(), at a temp path
+#' that is removed when the calling test ends.
+shard_with <- function(df) {
+  path <- withr::local_tempfile(fileext = ".db", .local_envir = parent.frame())
+  con <- open_db(path)
+  on.exit(DBI::dbDisconnect(con))
+  upsert_coverage(con, df, NULL, NULL)
+  path
+}

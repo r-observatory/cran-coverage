@@ -25,7 +25,9 @@ package_partition <- function(package, n) {
 #' runner's partition out of the canonical cran-coverage.db, so the runner
 #' resumes instead of recomputing coverage the canonical already holds. Rows
 #' another major version of covr measured are left out: the runner would take
-#' them as done and never measure those versions with its own.
+#' them as done and never measure those versions with its own. R's own rows
+#' (catalogue "r") are left out too: the base-R job measures them, never a
+#' CRAN runner.
 #'
 #' @param src_path Canonical database to read from.
 #' @param dst_path Shard database to create.
@@ -41,8 +43,9 @@ subset_partition <- function(src_path, dst_path, index, count,
   tbls <- DBI::dbListTables(src)
   summ <- DBI::dbGetQuery(src, "SELECT * FROM coverage_summary")
   measured_by <- if (is.null(summ$covr_version)) NA_character_ else summ$covr_version
+  is_r <- if (is.null(summ$catalogue)) FALSE else summ$catalogue %in% "r"
   keep <- package_partition(summ$package, count) == index &
-    covr_major(measured_by) == major
+    covr_major(measured_by) == major & !is_r
   summ <- summ[keep, , drop = FALSE]
   key  <- function(d) paste(d$package, d$version, sep = "\x1f")
   grab <- function(tbl) {

@@ -157,3 +157,22 @@ test_that("a shard that cannot be merged leaves the database as it was", {
   con <- open_db(out); on.exit(DBI::dbDisconnect(con))
   expect_equal(DBI::dbGetQuery(con, "SELECT covr_version FROM coverage_summary")$covr_version, "3.6.5")
 })
+
+test_that("CRAN shards with no catalogue column and the base shard merge in either order", {
+  cran <- shard_with(data.frame(package = "aa", version = "1.0", line_pct = 50))
+  base <- shard_with(data.frame(package = "stats", version = "4.6.2", line_pct = 70, catalogue = "r",
+                                functions_not_measured = 2L))
+  for (order in list(c(cran, base), c(base, cran))) {
+    out <- withr::local_tempfile(fileext = ".db")
+    expect_identical(merge_shards(order, out), 2L)
+    con <- open_db(out)
+    expect_identical(DBI::dbGetQuery(con, sprintf("SELECT package FROM coverage_summary %s", cran_rows_where(con)))$package, "aa")
+    DBI::dbDisconnect(con)
+  }
+})
+
+test_that("with no catalogue column every row is CRAN's", {
+  con <- open_db(shard_with(data.frame(package = "aa", version = "1.0")))
+  on.exit(DBI::dbDisconnect(con))
+  expect_identical(cran_rows_where(con), "")
+})
