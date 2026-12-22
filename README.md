@@ -96,7 +96,8 @@ merge in `update.yml` folds it in last. The run's summary goes beside it as
   functions of base whose code can't be matched to its source.
   `functions_not_measured` counts them for each package. datasets has no
   functions, so it has nothing to measure.
-- **Failures.** A failing check keeps the figures. A package gets
+- **Failures.** A failing check keeps the figures, and a package's other tests
+  still run (`--no-stop-on-test-error`). A package gets
   `test_error` only when its own examples, or the tests in its own folder,
   failed, or its check stopped before running them. R's other failing tests are listed in the summary and blamed on no
   package. A package covr did not instrument gets `covr_error` and no figures.

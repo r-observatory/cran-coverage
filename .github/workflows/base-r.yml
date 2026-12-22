@@ -117,6 +117,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      # LaTeX is for R's own tests: one of tools and one of utils make a PDF, and fail without it.
       - name: Tools to build R, and the image R's packages for the shard
         run: |
           set -euo pipefail
@@ -126,7 +127,8 @@ jobs:
           apt-get install -y --no-install-recommends build-essential gfortran libreadline-dev libx11-dev libxt-dev \
             libpng-dev libjpeg-dev libtiff-dev libcairo2-dev libpango1.0-dev libbz2-dev liblzma-dev libpcre2-dev \
             libcurl4-openssl-dev libicu-dev zlib1g-dev libblas-dev liblapack-dev tcl-dev tk-dev xvfb xauth \
-            curl libssl-dev
+            curl libssl-dev \
+            texlive-latex-base texlive-latex-recommended texlive-latex-extra texlive-fonts-recommended texinfo
           Rscript -e '
             source("scripts/config.R"); source("scripts/coverage.R")
             use_ppm_source()
@@ -142,11 +144,13 @@ jobs:
             "https://cloud.r-project.org/src/base/R-${R_VERSION%%.*}/R-${R_VERSION}.tar.gz"
           tar -xzf /opt/r/download/R.tar.gz -C "$SRC" --strip-components=1
           rm -rf /opt/r/download
+      # GitHub starts bash with -e. The steps that measure turn it off, to keep the exit code of what
+      # they ran: a failing check keeps the figures, and the shard step decides from the codes.
       - name: Build R with gcov
         env:
           R_KEEP_PKG_SOURCE: "yes"
         run: |
-          set -uo pipefail
+          set +e -uo pipefail
           start=$SECONDS
           cd "$BUILD"
           timeout 60m bash -c '
@@ -173,7 +177,7 @@ jobs:
         env:
           R_LIBS: /opt/r/covr-lib
         run: |
-          set -uo pipefail
+          set +e -uo pipefail
           start=$SECONDS
           timeout 30m "$BUILD/bin/Rscript" -e '
             info <- covr::instrument_base_r(Sys.getenv("SRC"), lib = file.path(Sys.getenv("BUILD"), "library"),
@@ -189,7 +193,7 @@ jobs:
         env:
           R_LIBS: /opt/r/covr-lib
         run: |
-          set -uo pipefail
+          set +e -uo pipefail
           start=$SECONDS
           # TEST_MC_CORES above 1 makes tools::testInstalledPackages() run every package's examples
           # and report the failures at the end; one at a time, it stops at the first that fails.
@@ -209,8 +213,10 @@ jobs:
         if: env.EXAMPLES_CODE != '124' && env.EXAMPLES_CODE != '137'
         env:
           R_LIBS: /opt/r/covr-lib
+          # R's default asks for the inconsolata font, half a gigabyte of texlive-fonts-extra.
+          R_RD4PDF: times,hyper
         run: |
-          set -uo pipefail
+          set +e -uo pipefail
           start=$SECONDS
           # What make check-all runs, without the examples, which the step above ran: R CMD check
           # would run them again for each package. Each group of tests is a goal of its own, as
@@ -224,7 +230,7 @@ jobs:
           goals+=(check-recommended)
           echo "make -k ${goals[*]}"
           (cd "$BUILD/tests" && COVR_TRACE_DIR="$TRACES/tests" TEST_MC_CORES=4 timeout 150m xvfb-run -a \
-            make -k "${goals[@]}" RCHK='R_LIBS_USER=NULL $(top_builddir)/bin/R CMD check --no-examples --no-manual') \
+            make -k "${goals[@]}" RCHK='R_LIBS_USER=NULL $(top_builddir)/bin/R CMD check --no-examples --no-manual --no-stop-on-test-error') \
             > /opt/r/tests.log 2>&1
           code=$?
           echo "tests $((SECONDS - start)) $code" >> "$STEPS"
@@ -235,7 +241,7 @@ jobs:
         env:
           R_LIBS: /opt/r/covr-lib
         run: |
-          set -uo pipefail
+          set +e -uo pipefail
           start=$SECONDS
           BASE_R_RUN_SECONDS=$(awk '{s += $2} END {print s}' "$STEPS")
           export BASE_R_RUN_SECONDS
