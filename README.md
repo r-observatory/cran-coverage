@@ -62,10 +62,17 @@ queued, measured, failed and left.
 
 `.github/workflows/base-r.yml` measures the 14 packages that ship with R:
 base, compiler, datasets, graphics, grDevices, grid, methods, parallel,
-splines, stats, stats4, tcltk, tools and utils. It runs once a week, and
-measures only when the current R release (from r-hub) has not yet been measured
-with the covr of the pinned PPM snapshot, so the same release is never
-measured twice. It follows covr's article "Coverage of R itself":
+splines, stats, stats4, tcltk, tools and utils. It measures one release of R in
+each run: the current one, or by hand any release from 4.1.0 on. covr 4 needs
+R 4.1.0, so releases before that can't be measured this way.
+
+Once a week it looks at the current release (from r-hub), and measures it only
+when it has not been measured with the covr of the pinned PPM snapshot. So a new
+release of R is measured by itself, and the current one again when covr moves.
+Earlier releases are measured when someone asks, and keep the figures of the
+covr they were measured with. Each row names its covr.
+
+A run follows covr's article "Coverage of R itself":
 
 1. Build R from its release source with gcov on and optimisation off.
 2. Install covr into that R and instrument the base packages with
@@ -77,10 +84,27 @@ measured twice. It follows covr's article "Coverage of R itself":
 
 Each package gets one row in the same three tables as CRAN packages, named by
 the package and R's version, with `catalogue` set to `r`. Everything that
-counts CRAN packages leaves those rows out. The rows go on `internal-covr4` as
-`cran-coverage-shard-base-r.db`, which only this workflow writes, and the
-merge in `update.yml` folds it in last. The run's summary goes beside it as
-`base-r-summary.md`.
+counts CRAN packages leaves those rows out.
+
+Each release of R has three files of its own on `internal-covr4`, which only this
+workflow writes. For R 4.5.3 they are:
+
+- `cran-coverage-shard-base-r-4.5.3.db`: the 14 rows, with their files and
+  functions. The merge in `update.yml` takes every shard, and these come after
+  CRAN's.
+- `base-r-summary-4.5.3.md`: the run's summary.
+- `base-r-raw-4.5.3.tar.gz`: what the rows were made of, about 25 MB. It holds
+  the coverage objects of R's examples and of R's tests, `info.rds` (what covr
+  instrumented), `failures.rds` (R's failing checks), `steps.tsv` (each step's
+  time and exit code) and the summary. `base_r_rows()` in `scripts/base_r.R`
+  can split them by package again without measuring for hours. Runs before
+  23 December 2026 kept the coverage objects and the summary only, so theirs
+  hold no more.
+
+The version in these names is read from the shard's rows, not from what the run
+was asked for. A shard with rows of two releases, with a package missing or with
+a CRAN package in it is refused, and nothing is put on the release. So a run can
+only replace the files of the release it measured.
 
 - **The two figures.** `line_pct` is the share of the package's lines that R's
   tests ran, R code and compiled code together. `coverage_examples_pct` is the
@@ -105,25 +129,62 @@ merge in `update.yml` folds it in last. The run's summary goes beside it as
   `test_error` only when its own examples, or the tests in its own folder,
   failed, or its check stopped before running them. R's other failing tests are listed in the summary and blamed on no
   package. A package covr did not instrument gets `covr_error` and no figures.
+- **Changes to R's source.** The older releases need a change or two before they
+  are built, and `base_r_prepare_source()` makes them. None is in code that is
+  measured. R 4.1.0 to 4.2.3 refuse libcurl 8, which the image has, in one line
+  of `configure`; that line now accepts it. R 4.1.0 to 4.3.2 write out the
+  command that checks R's own packages in two lines of `tests/Makefile.common`;
+  they now take it from the make variable `R3`, as R 4.3.3 does, so that
+  `--no-stop-on-test-error` reaches it. If the text to change isn't there just as
+  expected, or is there in a later release, the run stops before the build.
 - **Time limits.** The build, the examples, the tests and the collection each
   have a time limit. A step that reaches it publishes nothing, the run fails,
-  and the shard on the release stays as it was.
+  and the shard on the release stays as it was. When that step is the build, the
+  examples or the tests, only the logs are kept.
 - **A run that stops.** When the collection or the shard step fails, the run
   keeps what it had measured by then as the artifact `base-r-stopped`, for 90
-  days: the two coverage objects, `info.rds`, `failures.rds` and `steps.tsv`.
-  `base_r_rows()` in `scripts/base_r.R` splits them again, with `source_dir`
-  set to R's unpacked source. A run has the artifact `base-r` only when its
-  shard was made in full, and only that one can be published.
+  days: up to five files, the two coverage objects, `info.rds`, `failures.rds`
+  and `steps.tsv`. `base_r_rows()` splits them again, with `source_dir` set to
+  R's unpacked source. A run has the artifact `base-r` only when its shard was
+  made in full, and only that one can be published.
 
-Run it by hand with `gh workflow run base-r.yml`. `-f force=true` measures
-even when nothing has moved. `-f publish=false` measures and keeps the shard
-and the summary only as the run's `base-r` artifact, for a look first.
-`-f from_run=<run id>` then measures nothing and publishes that run's
-artifact, so what is published is what was looked at. The
-`publish` job waits for any `update.yml` run, and a newer one queued behind it
-can cancel the wait. Then re-run that job alone (`gh run rerun <run> --job
-<publish job id>`): it takes the shard from the artifact, which is kept 90
-days.
+Run it by hand with `gh workflow run base-r.yml`, which does what the weekly run
+does. Its inputs:
+
+- `-f r_version=4.5.3` measures that release. It must be 4.1.0 or later and not
+  newer than the current one. If its shard is on the release and of the covr in
+  use, the run ends there.
+- `-f force=true` measures even then.
+- `-f publish=false` puts nothing on the release. The shard, the
+  summary and what the rows were made of stay as the run's `base-r` artifact for
+  90 days, for a look first.
+- `-f from_run=<run id>` measures nothing and publishes that run's artifact, so
+  what is published is what was looked at. The artifact says which release of R
+  it is, and `r_version` changes nothing.
+
+To add an earlier release, measure it, compare it with the next newer one that
+has been measured, and publish it when each large difference has a known cause.
+The comparison needs the packages DBI and RSQLite.
+
+```
+gh workflow run base-r.yml -f r_version=4.5.3 -f publish=false
+gh run download <run id> -n base-r -D r-4.5.3
+gh release download internal-covr4 -p cran-coverage-shard-base-r-4.6.2.db
+Rscript scripts/compare_base_r.R r-4.5.3/cran-coverage.db cran-coverage-shard-base-r-4.6.2.db
+gh workflow run base-r.yml -f from_run=<run id>
+```
+
+The comparison is a table of the 14 packages in both releases. For each package
+whose share moved by 2 points or more, or that didn't end `ok`, it lists the
+files and functions whose lines run changed most and the files that only one of
+the two has. R's tests include the checks of the recommended packages R ships
+with, so a newer version of one of those can move a figure when R's own code has
+not changed.
+
+The `publish` job waits for any `update.yml` run, and a newer one queued behind it
+can cancel the wait. Then re-run that job alone (`gh run rerun --job <publish job
+id>`): it takes the shard from the artifact. The figures reach the public database
+with the next `update.yml` run.
 
 ## Feedback
 
