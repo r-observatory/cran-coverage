@@ -142,6 +142,9 @@ test_that("the points of the files, and of compiled code, add up to the change o
   expect_length(said, 3L)                      # in all, R code, compiled code
   expect_equal(said[1], change, tolerance = 0.005 / abs(change))
   expect_equal(said[2] + said[3], said[1], tolerance = 0.011 / abs(change))
+  # Compiled code gets what the files leave, which is its own effect: 200 lines less run, of 100 more.
+  its_own <- (-200 * 100 - share(before, old, 700, 1000) * 100) / (sum(after$total[new]) + 1100)
+  expect_lt(abs(said[3] - its_own), 0.011)
   listed <- function(title) sum(points(vapply(rows_under(grid, title), function(x) x[length(x)], "")))
   more <- function(noun) points(sub(".*changed, (.*) points together.*", "\\1", grep(paste0("more ", noun, "s changed"), grid, value = TRUE)))
   files_say <- listed(files_title) + more("file") + listed("### Files that only R 4.6.2 has") + listed("### Files that only R 4.5.3 has")
@@ -200,6 +203,13 @@ test_that("compiled code has its lines and its points, and no list", {
   expect_true("- Lines of compiled code that they run: 1,500 of 2,000, then 900 of 2,000." %in% grid)
   expect_true("- Points by R's tests: -28.57 in all. R code, the files below: 0.00. Compiled code, which has no files here: -28.57." %in% grid)
   expect_true(all(c("No file changed.", "No function changed.") %in% grid))
+})
+
+test_that("an effect too small to read has no sign", {
+  files <- function(total) lines_of("grid", c("R/a.R", "R/big.R"), c(total, 1e5), c(80, 8e4))
+  md <- base_r_compare(base_r_db("4.5.3", summary = measured("grid", 80080, 100100), files = files(100)),
+                       base_r_db("4.6.2", summary = with_row("grid", covr_status = "test_error", lines_total = 100101L), files = files(101)))
+  expect_identical(rows_under(section(md, "## grid"), files_title), list(c("`R/a.R`", "80 of 100", "80 of 101", "0.00")))
 })
 
 test_that("the report says what its points are and what they leave out", {
