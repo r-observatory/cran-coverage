@@ -511,6 +511,16 @@ test_that("a shard that is not one release's 14 packages is refused, and the fau
   }
 })
 
+test_that("a shard with a package's row twice is refused", {
+  # open_db() has an index against that. A file made in another way may not.
+  path <- base_r_db("4.5.3")
+  con <- DBI::dbConnect(RSQLite::SQLite(), path)
+  DBI::dbExecute(con, "DROP INDEX idx_cov_pkg_ver")
+  DBI::dbExecute(con, "INSERT INTO coverage_summary SELECT * FROM coverage_summary WHERE package IN ('grid', 'stats')")
+  DBI::dbDisconnect(con)
+  expect_error(base_r_shard_version(path), "more than one row of grid and stats")
+})
+
 test_that("a file that is no coverage database is refused, and none is made", {
   junk <- withr::local_tempfile(fileext = ".db")
   writeLines("not a database", junk)
