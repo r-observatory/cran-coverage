@@ -3,6 +3,48 @@
 # in the R it measures, which has covr and covr's imports and nothing else, so it loads neither
 # DBI nor RSQLite.
 
+# What earlier releases of R need changed in their sources before R is built, in files that hold none
+# of the code that is measured: the file, the first release that needs no change, how often the text is
+# there before that, the text, what takes its place, and why.
+BASE_R_SOURCE_CHANGES <- list(
+  # The image has libcurl 8, which these releases refuse. They build with it once this line is changed.
+  # Their downloads then don't ask for TCP keepalive, in src/modules, which is in no package's figures.
+  list(file = "configure", fixed_in = "4.3.0", times = 1L,
+       from = "#if LIBCURL_VERSION_MAJOR > 7\n  exit(1);\n", to = "#if LIBCURL_VERSION_MAJOR > 7\n  exit(0);\n",
+       why = "it now accepts libcurl 8, as from R 4.3.0 on"),
+  # The checks of R's own packages, by one rule for a single core and one for several. The workflow
+  # sets R3 so that a package's tests go on after the first that fails.
+  list(file = "tests/Makefile.common", fixed_in = "4.3.3", times = 2L,
+       from = "$(top_builddir)/bin/R CMD check --install=skip", to = "$(R3) --install=skip",
+       why = "the checks of R's own packages now take their command from R3, as in R 4.3.3"))
+
+#' Changes the unpacked source of R `version` in `source_dir` where BASE_R_SOURCE_CHANGES says so, and
+#' gives what it changed as text, for the log. Every file is looked at first, whatever the release: if
+#' one has the text more or less often than expected, this stops, names the file and changes none. A
+#' file that isn't there has the text no times, as is right for a release that needs no change in it.
+base_r_prepare_source <- function(source_dir, version) {
+  times <- function(n) sprintf(if (n == 1L) "%d time" else "%d times", n)
+  changed <- lapply(BASE_R_SOURCE_CHANGES, function(change) {
+    path <- file.path(source_dir, change$file)
+    expected <- if (numeric_version(version) < change$fixed_in) change$times else 0L
+    if (!file.exists(path)) {
+      if (expected) stop("R ", version, "'s source has no ", change$file, call. = FALSE)
+      return()
+    }
+    text <- readChar(path, file.size(path), useBytes = TRUE)
+    found <- sum(gregexpr(change$from, text, fixed = TRUE, useBytes = TRUE)[[1]] > 0L)
+    if (found != expected) {
+      stop("R ", version, "'s ", change$file, " has '", trimws(gsub("\\s+", " ", change$from)), "' ", times(found),
+           ", not ", expected, call. = FALSE)
+    }
+    if (found) list(path = path, text = gsub(change$from, change$to, text, fixed = TRUE, useBytes = TRUE),
+                    did = paste0(change$file, ": ", change$why))
+  })
+  changed <- Filter(Negate(is.null), changed)
+  for (x in changed) writeBin(charToRaw(x$text), x$path)
+  vapply(changed, `[[`, character(1), "did")
+}
+
 #' A file name relative to R's source folder, whether covr gave it absolute under `root` or
 #' already relative.
 base_r_relative <- function(file, root) {
@@ -283,8 +325,8 @@ base_r_check_steps <- function(codes) {
   invisible(TRUE)
 }
 
-#' The run's summary in Markdown, for the job summary and the release asset base-r-summary.md. Of the
-#' files no package owns it names every R file and the first 20 compiled ones.
+#' The run's summary in Markdown, for the job summary and the release asset base-r-summary-<version>.md.
+#' Of the files no package owns it names every R file and the first 20 compiled ones.
 base_r_summary <- function(rows, failures, unowned, info) {
   s <- rows$summary
   pct <- function(x) ifelse(is.na(x), "", sprintf("%.1f%%", x))
@@ -318,6 +360,29 @@ base_r_due <- function(shard_path, r_version, covr_version) {
                     params = list(r_version, covr_version))$package
   }), error = function(e) character())
   !all(BASE_R_PACKAGES %in% have)
+}
+
+#' The release of R whose coverage the shard at `db_path` holds, such as "4.5.3", by which the files
+#' of its run are named on the internal release. Stops, and names the fault, unless the shard's rows
+#' are R's 14 base packages, each once and all of that one release.
+base_r_shard_version <- function(db_path) {
+  refuse <- function(...) stop(db_path, " is not the coverage of one release of R: ", ..., call. = FALSE)
+  listed <- function(x) sub("(.*), ", "\\1 and ", paste(x, collapse = ", "))
+  read <- function() {
+    con <- DBI::dbConnect(RSQLite::SQLite(), db_path, flags = RSQLite::SQLITE_RO)
+    on.exit(DBI::dbDisconnect(con))
+    DBI::dbGetQuery(con, "SELECT package, version, catalogue FROM coverage_summary")
+  }
+  rows <- tryCatch(suppressWarnings(read()), error = function(e) refuse(conditionMessage(e)))
+  foreign <- rows$package[!(rows$package %in% BASE_R_PACKAGES & rows$catalogue %in% "r")]
+  if (length(foreign)) refuse("it has a row of ", foreign[1], ", which is not R's own")
+  absent <- setdiff(BASE_R_PACKAGES, rows$package)
+  if (length(absent)) refuse("it has no row of ", listed(absent))
+  version <- unique(rows$version)
+  if (length(version) > 1L) refuse("it has rows of R ", listed(version))
+  if (anyDuplicated(rows$package)) refuse("it has more than one row of ", listed(unique(rows$package[duplicated(rows$package)])))
+  if (!grepl("^[0-9]+[.][0-9]+[.][0-9]+$", version)) refuse("its version, '", version, "', is not a release of R")
+  version
 }
 
 #' One run's R code and compiled code as one coverage object of R's sources, rooted where

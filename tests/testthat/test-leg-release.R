@@ -128,10 +128,18 @@ test_that("raw bundles that never go up are kept, and the leg is told", {
   expect_identical(list.files(file.path(l$root, "unsent")), "covr-raw-s1-a.tar.gz")
 })
 
-test_that("the base-R run's shard is one the merge folds in, and last", {
-  got <- leg('echo "$SHARD_ASSET"', env = c(SHARD_INDEX = "base-r"))
-  expect_identical(got$out, "cran-coverage-shard-base-r.db")
-  expect_match(got$out, "^cran-coverage-shard-.*\\.db$")
-  shards <- c(sprintf("cran-coverage-shard-%d.db", 0:7), got$out)
-  expect_identical(tail(sort(shards, method = "radix"), 1), got$out)
+test_that("the shard of each release of R is one the merge folds in, after CRAN's", {
+  for (version in c("4.1.0", "4.5.3", "4.10.0")) {
+    got <- leg('echo "$SHARD_ASSET"', env = c(SHARD_INDEX = paste0("base-r-", version)))
+    expect_identical(got$out, sprintf("cran-coverage-shard-base-r-%s.db", version))
+    expect_match(got$out, "^cran-coverage-shard-.*\\.db$")
+    shards <- c(got$out, sprintf("cran-coverage-shard-%d.db", 0:7))
+    expect_identical(tail(sort(shards, method = "radix"), 1), got$out)
+  }
+})
+
+test_that("a shard has no name before its leg says which it is", {
+  got <- leg('echo "$SHARD_ASSET"', env = c(SHARD_INDEX = NA))
+  expect_true(got$failed)
+  expect_length(got$out, 0L)
 })
