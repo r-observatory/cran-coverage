@@ -20,6 +20,10 @@ on:
         description: "Measure nothing, and publish the base-r artifact of this earlier run of this workflow, e.g. a run with publish off."
         type: string
         default: ""
+      r_version:
+        description: "Measure this earlier release of R, 4.1.0 or later, e.g. 4.5.3. Empty: the current release."
+        type: string
+        default: ""
   schedule:
     # Once a week. A run measures only when R or covr has moved since the last.
     - cron: "30 2 * * 0"
@@ -40,6 +44,7 @@ jobs:
       GH_REPO: ${{ github.repository }}
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       FORCE: ${{ inputs.force && 'true' || 'false' }}
+      ASKED_VERSION: ${{ inputs.r_version }}
     outputs:
       due: ${{ steps.due.outputs.due }}
       r_version: ${{ steps.due.outputs.r_version }}
@@ -69,11 +74,18 @@ jobs:
           source scripts/leg_release.sh
           release=$(with_retries 3 30 curl -fsSL https://api.r-hub.io/rversions/r-release)
           r_version=$(jq -r .version <<<"$release")
+          current=$r_version
+          if [ -n "$ASKED_VERSION" ]; then r_version=$ASKED_VERSION; fi
           covr_version=$(Rscript -e '
             source("scripts/config.R"); source("scripts/coverage.R"); use_ppm_source()
             cat(available.packages(repos = ppm_url(PPM_SNAPSHOT))["covr", "Version"])')
           if ! [[ "$r_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || ! [[ "$covr_version" =~ ^[0-9]+(\.[0-9]+)+(-[0-9]+)?$ ]]; then
             echo "could not read R's release ('$r_version') or covr's version ('$covr_version')" >&2
+            exit 1
+          fi
+          # covr 4 needs R 4.1.0, and a release newer than the current one doesn't exist.
+          if [ "$(printf '%s\n' 4.1.0 "$r_version" "$current" | sort -V | tr '\n' ' ')" != "4.1.0 $r_version $current " ]; then
+            echo "R $r_version is not between 4.1.0 and the current release, $current" >&2
             exit 1
           fi
           mkdir -p shard
