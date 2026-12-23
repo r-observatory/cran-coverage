@@ -10,6 +10,12 @@ with_row <- function(package, ...) function(d) {
   d[d$package == package, names(new)] <- new
   d
 }
+#' One package's summary row as its files and its compiled code make it: `run` of `total` lines of R
+#' code, and `c_run` of `c_total` lines of compiled code.
+measured <- function(package, run, total, c_run = 0L, c_total = 0L) {
+  with_row(package, lines_covered = as.integer(run), lines_total = as.integer(total), compiled_lines_covered = as.integer(c_run),
+           compiled_lines_total = as.integer(c_total), line_pct = round(100 * (run + c_run) / (total + c_total), 4))
+}
 #' The lines of the report under the heading `title`, to the next heading of the same level.
 section <- function(md, title) {
   from <- which(md == title)
@@ -33,15 +39,21 @@ test_that("two releases with no change of 2 points give one table and no more", 
   rows <- lapply(grep("^\\| [a-z]", md, value = TRUE), cells)
   expect_identical(vapply(rows, `[`, "", 1L), BASE_R_PACKAGES)
   expect_identical(rows[[match("stats", BASE_R_PACKAGES)]],
-                   c("stats", "ok", "ok", "80.0%", "81.9%", "+1.9", "60.0%", "58.1%", "-1.9"))
-  expect_identical(rows[[1]], c("base", "ok", "ok", "80.0%", "80.0%", "0.0", "60.0%", "60.0%", "0.0"))
+                   c("stats", "ok", "ok", "100", "100", "80.0%", "81.9%", "+1.9", "60.0%", "58.1%", "-1.9"))
+  expect_identical(rows[[1]], c("base", "ok", "ok", "100", "100", "80.0%", "80.0%", "0.0", "60.0%", "60.0%", "0.0"))
   expect_false(any(startsWith(md, "## ")))
   expect_true(any(grepl("No package .* 2 points or more", md)))
 })
 
 test_that("datasets, which has nothing to measure, has a row and no figures", {
   md <- base_r_compare(base_r_db("4.5.3"), base_r_db("4.6.2"))
-  expect_identical(cells(grep("^\\| datasets", md, value = TRUE)), c("datasets", "ok", "ok", rep("", 6)))
+  expect_identical(cells(grep("^\\| datasets", md, value = TRUE)), c("datasets", "ok", "ok", "0", "0", rep("", 6)))
+})
+
+test_that("the table has each package's lines, R code and compiled code together", {
+  # Compiled code that is no longer counted can leave the share where it was.
+  md <- base_r_compare(base_r_db("4.5.3", summary = measured("utils", 80, 100, 1200, 1500)), base_r_db("4.6.2"))
+  expect_identical(cells(grep("^\\| utils", md, value = TRUE))[4:8], c("1,600", "100", "80.0%", "80.0%", "0.0"))
 })
 
 test_that("a change that reads as 2.0 points in the table is one that gets its files listed", {
@@ -59,10 +71,14 @@ test_that("a change that reads as 2.0 points in the table is one that gets its f
   expect_true("## grid" %in% md)
 })
 
-test_that("a new file that lowers a share is named, with its lines", {
-  older <- base_r_db("4.5.3", files = lines_of("stats", c("R/a.R", "R/old.R"), c(100, 7), c(80, 5)),
-                     functions = functions_of("stats", "R/a.R", "f", 100, 80))
-  newer <- base_r_db("4.6.2", summary = with_row("stats", line_pct = 40.5, lines_total = 1200L, lines_covered = 95L),
+files_title <- "### Files with the largest effect on the share"
+functions_title <- "### Functions with the largest effect on the share"
+
+test_that("a new file that lowers a share is named, with its lines and the points it takes", {
+  older <- base_r_db("4.5.3", summary = measured("stats", 85, 107),
+                     files = lines_of("stats", c("R/a.R", "R/old.R"), c(100, 7), c(80, 5)),
+                     functions = functions_of("stats", c("R/a.R", "R/old.R"), c("f", "g"), c(100, 7), c(80, 5)))
+  newer <- base_r_db("4.6.2", summary = measured("stats", 95, 1200),
                      files = lines_of("stats", c("R/a.R", "R/free1way.R"), c(100, 1100), c(82, 13)),
                      functions = functions_of("stats", c("R/a.R", "R/free1way.R", "R/free1way.R"), c("f", "free1way", "never"),
                                               c(100, 60, 1040), c(82, 13, 0)))
@@ -70,36 +86,67 @@ test_that("a new file that lowers a share is named, with its lines", {
   expect_identical(grep("^## ", md, value = TRUE), "## stats")
   stats <- section(md, "## stats")
   expect_identical(grep("^- ", stats, value = TRUE),
-                   c("- Tests: 80.0%, then 40.5% (-39.5).", "- Examples: 60.0%, then 60.0% (0.0).",
-                     "- Lines of R code that R's tests run: 80 of 100, then 95 of 1,200."))
-  expect_identical(rows_under(stats, "### Files that only R 4.6.2 has"), list(c("`R/free1way.R`", "13 of 1,100")))
-  expect_identical(rows_under(stats, "### Files that only R 4.5.3 has"), list(c("`R/old.R`", "5 of 7")))
+                   c("- Tests: 79.4%, then 7.9% (-71.5).", "- Examples: 60.0%, then 60.0% (0.0).",
+                     "- Lines of R code that R's tests run: 85 of 107, then 95 of 1,200.",
+                     "- Points by R's tests: -71.52 in all. R code, the files below: -71.52."))
+  # free1way.R is 1,100 lines at 79.4% less than its 13 run, of the 1,200 there are now.
+  expect_identical(rows_under(stats, "### Files that only R 4.6.2 has"), list(c("`R/free1way.R`", "13 of 1,100", "-71.74")))
+  expect_identical(rows_under(stats, "### Files that only R 4.5.3 has"), list(c("`R/old.R`", "5 of 7", "+0.05")))
   # A file of one release only is in its own list, and its functions are among the others.
-  expect_identical(rows_under(stats, "### Files with the largest change in lines run"),
-                   list(c("`R/a.R`", "80 of 100", "82 of 100", "+2")))
-  expect_identical(rows_under(stats, "### Functions with the largest change in lines run"),
-                   list(c("`free1way`", "`R/free1way.R`", "", "13 of 60", "+13"), c("`f`", "`R/a.R`", "80 of 100", "82 of 100", "+2"),
-                        c("`never`", "`R/free1way.R`", "", "0 of 1,040", "0")))
+  expect_identical(rows_under(stats, files_title), list(c("`R/a.R`", "80 of 100", "82 of 100", "+0.17")))
+  expect_identical(rows_under(stats, functions_title),
+                   list(c("`never`", "`R/free1way.R`", "", "0 of 1,040", "-68.85"), c("`free1way`", "`R/free1way.R`", "", "13 of 60", "-2.89"),
+                        c("`f`", "`R/a.R`", "80 of 100", "82 of 100", "+0.17"), c("`g`", "`R/old.R`", "5 of 7", "", "+0.05")))
 })
 
-test_that("the 15 largest changes are listed, rises and falls alike, and the rest is counted", {
+test_that("the 15 largest effects are listed, code that no test runs among them, and the rest is counted", {
   n <- 1:20
-  files <- sprintf("R/f%02d.R", n)
-  run <- 50 + n * c(-1, 1)                     # f20 changes most, f01 least, falls and rises in turn
-  older <- base_r_db("4.5.3", files = lines_of("stats", c(files, "R/same.R", "R/longer.R"), 100, c(rep(50, 20), 9, 9)),
-                     functions = functions_of("stats", files, "f", 100, 50))
-  newer <- base_r_db("4.6.2", summary = with_row("stats", line_pct = 70),
-                     files = lines_of("stats", c(files, "R/same.R", "R/longer.R"), c(rep(100, 21), 340), c(run, 9, 9)),
-                     functions = functions_of("stats", files, "f", 100, run))
+  files <- c(sprintf("R/f%02d.R", n), "R/longer.R", "R/same.R")
+  before <- c(rep(50, 20), 9, 9)
+  after <- before + c(n * c(-1, 1), 0, 0)      # f20 changes most, f01 least, falls and rises in turn
+  longer <- c(rep(100, 20), 340, 100)          # and longer.R gets 240 more lines, with none of them run
+  older <- base_r_db("4.5.3", summary = measured("stats", sum(before), 2200), files = lines_of("stats", files, 100, before),
+                     functions = functions_of("stats", files, "f", 100, before))
+  newer <- base_r_db("4.6.2", summary = measured("stats", sum(after), 2440), files = lines_of("stats", files, longer, after),
+                     functions = functions_of("stats", files, "f", longer, after))
   stats <- section(base_r_compare(older, newer), "## stats")
-  got <- rows_under(stats, "### Files with the largest change in lines run")
-  expect_identical(vapply(got, `[`, "", 1L), sprintf("`R/f%02d.R`", 20:6))
-  expect_identical(vapply(got[1:2], `[`, "", 4L), c("+20", "-19"))
-  expect_length(rows_under(stats, "### Functions with the largest change in lines run"), 15L)
+  got <- rows_under(stats, files_title)
+  expect_identical(vapply(got, `[`, "", 1L), c("`R/longer.R`", sprintf("`R/f%02d.R`", 20:7)))
+  expect_identical(got[[1]], c("`R/longer.R`", "9 of 100", "9 of 340", "-4.55"))
+  expect_identical(vapply(got[2:3], `[`, "", 4L), c("+0.82", "-0.78"))
+  expect_length(rows_under(stats, functions_title), 15L)
   expect_false(any(grepl("^### Files that only", stats)))
-  # The other five files run 3 lines less together, and R/longer.R has 240 more lines that no test runs.
-  expect_true("6 more files changed: +240 lines, -3 lines run." %in% stats)
-  expect_true("5 more functions changed: 0 lines, -3 lines run." %in% stats)
+  # f01 to f06 run 3 lines more together. R/same.R didn't change.
+  expect_true("6 more files changed, +0.12 points together: 0 lines, +3 lines run." %in% stats)
+  expect_true("6 more functions changed, +0.12 points together: 0 lines, +3 lines run." %in% stats)
+})
+
+test_that("the points of the files, and of compiled code, add up to the change of the share", {
+  n <- 1:40
+  files <- sprintf("R/f%02d.R", n)
+  before <- list(total = 50 + n, run = 20 + n)
+  after <- list(total = 50 + (n * 7) %% 60, run = 20 + (n * 3) %% 30)
+  old <- n[-(1:2)]                             # f01 and f02 are new, and f39 and f40 are gone
+  new <- n[-(39:40)]
+  older <- base_r_db("4.5.3", summary = measured("grid", sum(before$run[old]), sum(before$total[old]), 700, 1000),
+                     files = lines_of("grid", files[old], before$total[old], before$run[old]))
+  newer <- base_r_db("4.6.2", summary = measured("grid", sum(after$run[new]), sum(after$total[new]), 500, 1100),
+                     files = lines_of("grid", files[new], after$total[new], after$run[new]))
+  share <- function(x, i, run, total) 100 * (sum(x$run[i]) + run) / (sum(x$total[i]) + total)
+  change <- share(after, new, 500, 1100) - share(before, old, 700, 1000)
+
+  grid <- section(base_r_compare(older, newer), "## grid")
+  points <- function(text) as.numeric(gsub(",", "", text))
+  said <- grep("^- Points", grid, value = TRUE)
+  said <- points(regmatches(said, gregexpr("[+-]?[0-9.]+[0-9]", said))[[1]])
+  expect_length(said, 3L)                      # in all, R code, compiled code
+  expect_equal(said[1], change, tolerance = 0.005 / abs(change))
+  expect_equal(said[2] + said[3], said[1], tolerance = 0.011 / abs(change))
+  listed <- function(title) sum(points(vapply(rows_under(grid, title), function(x) x[length(x)], "")))
+  more <- function(noun) points(sub(".*changed, (.*) points together.*", "\\1", grep(paste0("more ", noun, "s changed"), grid, value = TRUE)))
+  files_say <- listed(files_title) + more("file") + listed("### Files that only R 4.6.2 has") + listed("### Files that only R 4.5.3 has")
+  expect_lt(abs(files_say - said[2]), 0.1)     # 20 figures, each rounded to 0.01
+  expect_lt(abs(listed(functions_title) + more("function") - said[2]), 0.1)
 })
 
 test_that("a package that didn't end ok is listed with its reason, whatever its figures", {
@@ -121,26 +168,53 @@ test_that("a package that one release has no figures for isn't compared file by 
                                         line_pct = NA, coverage_examples_pct = NA, lines_total = NA, lines_covered = NA))
   md <- base_r_compare(older, base_r_db("4.6.2"))
   expect_identical(cells(grep("^\\| tcltk", md, value = TRUE)),
-                   c("tcltk", "covr_error", "ok", "", "80.0%", "", "", "60.0%", ""))
+                   c("tcltk", "covr_error", "ok", "", "100", "", "80.0%", "", "", "60.0%", ""))
   tcltk <- section(md, "## tcltk")
   expect_true("- R 4.5.3 ended `covr_error`: covr did not instrument tcltk." %in% tcltk)
   expect_true("- R 4.5.3 has no figures for tcltk, so its files and functions can't be compared." %in% tcltk)
   expect_false(any(startsWith(tcltk, "### ")))
 })
 
-test_that("compiled code has its lines counted, and no list", {
-  compiled <- function(run) with_row("grid", line_pct = 70, compiled_lines_total = 2000L, compiled_lines_covered = run)
-  grid <- section(base_r_compare(base_r_db("4.5.3", summary = compiled(1500L)),
-                                 base_r_db("4.6.2", summary = function(d) with_row("grid", line_pct = 50)(compiled(900L)(d)))), "## grid")
+test_that("a share that only one release has is listed, whatever the package ended as", {
+  # Both ended ok, so nothing else says that a figure is gone.
+  gone <- with_row("tcltk", line_pct = NA, coverage_examples_pct = NA)
+  md <- base_r_compare(base_r_db("4.5.3"), base_r_db("4.6.2", summary = gone))
+  tcltk <- section(md, "## tcltk")
+  expect_true(all(c("- Tests: 80.0%, then no figure.", "- Examples: 60.0%, then no figure.") %in% tcltk))
+  expect_true("- R 4.6.2 has no figures for tcltk, so its files and functions can't be compared." %in% tcltk)
+  expect_false(any(grepl("^No package changed", md)))
+  md <- base_r_compare(base_r_db("4.5.3", summary = gone), base_r_db("4.6.2"))
+  expect_true("- Tests: no figure, then 80.0%." %in% section(md, "## tcltk"))
+
+  # With the share by the tests in both, the files are compared.
+  md <- base_r_compare(base_r_db("4.5.3"), base_r_db("4.6.2", summary = with_row("tcltk", coverage_examples_pct = NA)))
+  expect_true(all(c("- Tests: 80.0%, then 80.0% (0.0).", "- Examples: 60.0%, then no figure.", "No file changed.") %in% section(md, "## tcltk")))
+  # datasets has no share in either, unless it gets code.
+  md <- base_r_compare(base_r_db("4.5.3"), base_r_db("4.6.2", summary = measured("datasets", 5, 10)))
+  expect_true("- R 4.5.3 has no figures for datasets, so its files and functions can't be compared." %in% section(md, "## datasets"))
+})
+
+test_that("compiled code has its lines and its points, and no list", {
+  grid <- section(base_r_compare(base_r_db("4.5.3", summary = measured("grid", 80, 100, 1500, 2000)),
+                                 base_r_db("4.6.2", summary = measured("grid", 80, 100, 900, 2000))), "## grid")
   expect_true("- Lines of compiled code that they run: 1,500 of 2,000, then 900 of 2,000." %in% grid)
+  expect_true("- Points by R's tests: -28.57 in all. R code, the files below: 0.00. Compiled code, which has no files here: -28.57." %in% grid)
   expect_true(all(c("No file changed.", "No function changed.") %in% grid))
+})
+
+test_that("the report says what its points are and what they leave out", {
+  md <- base_r_compare(base_r_db("4.5.3"), base_r_db("4.6.2", summary = with_row("grid", line_pct = 70)))
+  above <- paste(md[seq_len(match("## grid", md))], collapse = " ")
+  expect_match(above, "none for compiled code or for R's examples", fixed = TRUE)
+  expect_match(above, "(change in lines run - share in R 4.5.3 x change in lines) / all lines in R 4.6.2", fixed = TRUE)
+  expect_match(above, "which the share leaves out. That makes these points too small", fixed = TRUE)
 })
 
 test_that("a name with a bar in it stays in its cell", {
   f <- function(run) functions_of("base", "R/octmode.R", "|.octmode", 10, run)
   md <- base_r_compare(base_r_db("4.5.3", functions = f(1)), base_r_db("4.6.2", summary = with_row("base", line_pct = 90), functions = f(9)))
-  expect_identical(rows_under(section(md, "## base"), "### Functions with the largest change in lines run"),
-                   list(c("`\\|.octmode`", "`R/octmode.R`", "1 of 10", "9 of 10", "+8")))
+  expect_identical(rows_under(section(md, "## base"), functions_title),
+                   list(c("`\\|.octmode`", "`R/octmode.R`", "1 of 10", "9 of 10", "+8.00")))
 })
 
 test_that("two versions of covr are named, since they count differently", {
