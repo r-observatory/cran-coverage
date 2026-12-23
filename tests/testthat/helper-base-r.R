@@ -92,3 +92,25 @@ joined_sources <- list(
   "a.R" = c("#  File a.R", "", "a <- function(x) {", "  if (x) {", '    "yes"', "  } else {", '    "no"', "  }", "}"),
   "unix/zzz.R" = c("#  File zzz.R", "z <- function(v) {", "  v * 2", "}"),
   "b.R" = c("#  File b.R", "", "# two lines", "b <- function() {", "  y <- 1", "  y + 1", "}"))
+
+#' A database of the coverage of R `version`'s own packages, as the base-R run makes it, at a temp
+#' path that is removed when the calling test, or `envir`, ends. Each package is ok at 80% by R's tests and 60%
+#' by its examples, with one file of 100 lines, 80 run, and one function of the same lines; datasets
+#' has no code. `summary` changes the 14 rows, and `files` and `functions` take the place of the
+#' file and function rows.
+base_r_db <- function(version, summary = identity, files = NULL, functions = NULL, envir = parent.frame()) {
+  path <- withr::local_tempfile(fileext = ".db", .local_envir = envir)
+  code <- BASE_R_PACKAGES != "datasets"
+  rows <- data.frame(package = BASE_R_PACKAGES, version = version, catalogue = "r", covr_version = "4.1.0",
+                     covr_status = "ok", tests_passed = TRUE, fail_reason = NA_character_,
+                     line_pct = ifelse(code, 80, NA), coverage_examples_pct = ifelse(code, 60, NA),
+                     lines_total = ifelse(code, 100L, 0L), lines_covered = ifelse(code, 80L, 0L),
+                     compiled_lines_total = 0L, compiled_lines_covered = 0L, stringsAsFactors = FALSE)
+  if (is.null(files)) files <- data.frame(package = BASE_R_PACKAGES[code], file = "R/a.R", lines_total = 100L, lines_covered = 80L)
+  if (is.null(functions)) functions <- cbind(files, label = "f")
+  child <- function(d) if (nrow(d)) cbind(d, version = version, coverage_pct = 100 * d$lines_covered / d$lines_total)
+  con <- open_db(path)
+  on.exit(DBI::dbDisconnect(con))
+  upsert_coverage(con, summary(rows), child(files), child(functions))
+  path
+}

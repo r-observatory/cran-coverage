@@ -1,9 +1,10 @@
 name: Coverage of R's own packages
-# Measures the 14 packages that ship with R, for the current R release, the way
-# covr's article "Coverage of R itself" does: build R from its release source
-# with gcov, install covr into it, instrument the base packages, run R's
-# examples and R's tests, then collect. One row per package goes on the
-# internal release as one more shard, which update.yml's merge folds in last.
+# Measures the 14 packages that ship with R, for the current release of R or for
+# an earlier one by hand, the way covr's article "Coverage of R itself" does:
+# build R from its release source with gcov, install covr into it, instrument
+# the base packages, run R's examples and R's tests, then collect. Each release
+# of R has a shard of its own on the internal release, with one row per package,
+# and update.yml's merge folds them in after CRAN's.
 # See "Coverage of R's own packages" in README.md.
 on:
   workflow_dispatch:
@@ -13,7 +14,7 @@ on:
         type: boolean
         default: true
       force:
-        description: "Measure even when this R release has been measured with this covr."
+        description: "Measure even when this release of R has been measured with this covr."
         type: boolean
         default: false
       from_run:
@@ -21,11 +22,12 @@ on:
         type: string
         default: ""
       r_version:
-        description: "Measure this earlier release of R, 4.1.0 or later, e.g. 4.5.3. Empty: the current release."
+        description: "Measure this release of R, 4.1.0 or later, e.g. 4.5.3. Empty: the current one. With from_run, the artifact says which it is."
         type: string
         default: ""
   schedule:
-    # Once a week. A run measures only when R or covr has moved since the last.
+    # Once a week, for the current release of R only. A run measures only when R or covr has moved
+    # since that release's shard was made.
     - cron: "30 2 * * 0"
 permissions:
   contents: read
@@ -34,7 +36,6 @@ env:
   # The same image and snapshot as update.yml; tests/check-pins.sh checks both.
   PACKAGE_SOURCE: ppm
   PPM_SNAPSHOT: "2026-12-12"
-  SHARD_INDEX: base-r
 jobs:
   due:
     runs-on: ubuntu-latest
@@ -71,8 +72,7 @@ jobs:
         id: due
         run: |
           set -euo pipefail
-          source scripts/leg_release.sh
-          release=$(with_retries 3 30 curl -fsSL https://api.r-hub.io/rversions/r-release)
+          release=$(curl -fsSL --retry 2 --retry-delay 30 --retry-all-errors https://api.r-hub.io/rversions/r-release)
           r_version=$(jq -r .version <<<"$release")
           current=$r_version
           if [ -n "$ASKED_VERSION" ]; then r_version=$ASKED_VERSION; fi
@@ -88,6 +88,9 @@ jobs:
             echo "R $r_version is not between 4.1.0 and the current release, $current" >&2
             exit 1
           fi
+          # Each release of R has a shard of its own, so what is known of one says nothing of another.
+          SHARD_INDEX=base-r-$r_version
+          source scripts/leg_release.sh
           mkdir -p shard
           assets=$(with_retries 3 30 gh release view "$INTERNAL_TAG" --json assets -q '.assets[].name')
           if grep -qxF "$SHARD_ASSET" <<<"$assets"; then
@@ -283,7 +286,7 @@ jobs:
             DBI::dbDisconnect(con)
             writeLines(x$summary_md, "out/base-r-summary.md")'
           cat out/base-r-summary.md >> "$GITHUB_STEP_SUMMARY"
-      - name: Keep the shard, the summary and both coverage objects
+      - name: Keep the shard, the summary and what the rows were made of
         uses: actions/upload-artifact@v7
         with:
           name: base-r
@@ -292,6 +295,9 @@ jobs:
             out/base-r-summary.md
             out/coverage-examples.rds
             out/coverage-tests.rds
+            out/info.rds
+            out/failures.rds
+            out/steps.tsv
           retention-days: 90
           if-no-files-found: error
       # A run that stops after it measured, in the split or while it makes the shard, keeps what the
@@ -369,10 +375,27 @@ jobs:
           path: out
           run-id: ${{ inputs.from_run || github.run_id }}
           github-token: ${{ github.token }}
-      - name: Put the shard and its summary on the internal release
+      # The rows say which release of R was measured, and so what its files are called. The input
+      # doesn't: a run that publishes an earlier run's artifact may have been asked for another one.
+      # What the rows were made of goes up first, as one file, so no shard is there without it.
+      - name: Put the shard and what it was made of on the internal release
         run: |
           set -euo pipefail
+          version=$(Rscript -e '
+            source("scripts/config.R"); source("scripts/base_r.R")
+            cat(base_r_shard_version("out/cran-coverage.db"))')
+          made_of=(base-r-summary.md coverage-examples.rds coverage-tests.rds)
+          for f in "${made_of[@]}"; do
+            if [ ! -s "out/$f" ]; then echo "the artifact has no $f; nothing is published" >&2; exit 1; fi
+          done
+          for f in info.rds failures.rds steps.tsv; do
+            if [ -s "out/$f" ]; then made_of+=("$f"); else echo "no $f: the artifact is from before a run kept it"; fi
+          done
+          SHARD_INDEX=base-r-$version
           source scripts/leg_release.sh
+          raw=base-r-raw-$version.tar.gz
+          tar -czf "out/$raw" -C out "${made_of[@]}"
+          with_retries 3 30 gh release upload "$INTERNAL_TAG" "out/$raw" --clobber
           PRIOR_ROWS=0
           PUBLISH_EVERY=0
           publish_db now
@@ -380,4 +403,5 @@ jobs:
             echo "could not put $SHARD_ASSET on $INTERNAL_TAG" >&2
             exit 1
           fi
-          with_retries 3 30 gh release upload "$INTERNAL_TAG" out/base-r-summary.md --clobber
+          cp out/base-r-summary.md "out/base-r-summary-$version.md"
+          with_retries 3 30 gh release upload "$INTERNAL_TAG" "out/base-r-summary-$version.md" --clobber

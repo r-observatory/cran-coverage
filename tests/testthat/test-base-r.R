@@ -483,3 +483,69 @@ test_that("a file that is half written never has the whole one's name", {
   expect_length(readRDS(file.path(got$out, "coverage-examples.rds")), length(cov))
   expect_false(file.exists(file.path(got$out, "coverage-tests.rds")))
 })
+
+test_that("a shard gives the one release of R that all its rows are of", {
+  expect_identical(base_r_shard_version(base_r_db("4.5.3")), "4.5.3")
+  expect_identical(base_r_shard_version(base_r_db("4.10.0")), "4.10.0")
+})
+
+test_that("a shard that is not one release's 14 packages is refused, and the fault is named", {
+  refused <- function(path, fault) expect_error(base_r_shard_version(path), fault)
+  row <- function(d, ...) rbind(d, utils::modifyList(d[1, ], list(...)))
+
+  refused(base_r_db("4.5.3", summary = function(d) { d$version[3:4] <- "4.6.2"; d }), "rows of R 4.5.3 and 4.6.2")
+  both <- base_r_db("4.5.3", summary = function(d) rbind(d, transform(d, version = "4.6.2")))
+  refused(both, "rows of R 4.5.3 and 4.6.2")
+  refused(base_r_db("4.5.3", summary = function(d) d[d$package != "tcltk", ]), "no row of tcltk")
+  refused(base_r_db("4.5.3", summary = function(d) d[0, ]), "no row of base, compiler, .* and utils")
+
+  # CRAN's rows have no catalogue. One of them can also have the name of a package that R has now.
+  refused(base_r_db("4.5.3", summary = function(d) row(d, package = "ggplot2", version = "4.0.0", catalogue = NA)),
+          "a row of ggplot2, which is not R's own")
+  refused(base_r_db("4.5.3", summary = function(d) { d$catalogue[d$package == "parallel"] <- NA; d }),
+          "a row of parallel, which is not R's own")
+  refused(base_r_db("4.5.3", summary = function(d) row(d, package = "translations")), "a row of translations")
+
+  for (version in list("4.5", "4.5.3-1", "R-4.5.3", "", NA_character_)) {
+    refused(base_r_db("4.5.3", summary = function(d) { d$version <- version; d }), "is not a release of R")
+  }
+})
+
+test_that("a file that is no coverage database is refused, and none is made", {
+  junk <- withr::local_tempfile(fileext = ".db")
+  writeLines("not a database", junk)
+  expect_error(base_r_shard_version(junk), paste0(basename(junk), ".*not a database"))
+  missing <- withr::local_tempfile(fileext = ".db")
+  expect_error(base_r_shard_version(missing), basename(missing))
+  expect_false(file.exists(missing))
+  other <- withr::local_tempfile(fileext = ".db")
+  con <- DBI::dbConnect(RSQLite::SQLite(), other)
+  DBI::dbExecute(con, "CREATE TABLE other (x)")
+  DBI::dbDisconnect(con)
+  expect_error(base_r_shard_version(other), "no such table: coverage_summary")
+})
+
+test_that("merging an earlier release's shard leaves the current one's rows as they were", {
+  code <- function(lines, run) data.frame(package = "stats", file = c("R/lm.R", "R/nls.R"), lines_total = lines, lines_covered = run)
+  public <- base_r_db("4.6.2", files = code(c(10L, 20L), c(9L, 11L)))
+  con <- open_db(public)
+  upsert_coverage(con, data.frame(package = "ggplot2", version = "4.0.0", line_pct = 70), NULL, NULL)
+  DBI::dbDisconnect(con)
+  rows <- function(where) {
+    con <- open_db(public)
+    on.exit(DBI::dbDisconnect(con))
+    lapply(c("coverage_summary", "coverage_file", "coverage_function"), function(t) {
+      DBI::dbGetQuery(con, sprintf("SELECT * FROM %s WHERE %s ORDER BY package, version", t, where))
+    })
+  }
+  before <- rows("version <> '4.5.3'")
+  expect_identical(vapply(before, nrow, 1L), c(15L, 2L, 2L))
+
+  shard <- base_r_db("4.5.3", files = code(c(8L, 19L), c(7L, 10L)))
+  merge_shards(shard, public)
+  expect_identical(rows("version <> '4.5.3'"), before)
+  expect_identical(vapply(rows("package <> 'ggplot2'"), nrow, 1L), c(28L, 4L, 4L))
+  earlier <- rows("version = '4.5.3'")
+  expect_identical(earlier[[1]]$catalogue, rep("r", 14L))
+  expect_identical(earlier[[2]]$lines_total, c(8L, 19L))
+})

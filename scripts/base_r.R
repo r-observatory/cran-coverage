@@ -320,6 +320,29 @@ base_r_due <- function(shard_path, r_version, covr_version) {
   !all(BASE_R_PACKAGES %in% have)
 }
 
+#' The release of R whose coverage the shard at `db_path` holds, such as "4.5.3", by which the files
+#' of its run are named on the internal release. Stops, and names the fault, unless the shard's rows
+#' are R's 14 base packages, each once and all of that one release.
+base_r_shard_version <- function(db_path) {
+  refuse <- function(...) stop(db_path, " is not the coverage of one release of R: ", ..., call. = FALSE)
+  listed <- function(x) sub("(.*), ", "\\1 and ", paste(x, collapse = ", "))
+  read <- function() {
+    con <- DBI::dbConnect(RSQLite::SQLite(), db_path, flags = RSQLite::SQLITE_RO)
+    on.exit(DBI::dbDisconnect(con))
+    DBI::dbGetQuery(con, "SELECT package, version, catalogue FROM coverage_summary")
+  }
+  rows <- tryCatch(suppressWarnings(read()), error = function(e) refuse(conditionMessage(e)))
+  foreign <- rows$package[!(rows$package %in% BASE_R_PACKAGES & rows$catalogue %in% "r")]
+  if (length(foreign)) refuse("it has a row of ", foreign[1], ", which is not R's own")
+  absent <- setdiff(BASE_R_PACKAGES, rows$package)
+  if (length(absent)) refuse("it has no row of ", listed(absent))
+  version <- unique(rows$version)
+  if (length(version) > 1L) refuse("it has rows of R ", listed(version))
+  if (anyDuplicated(rows$package)) refuse("it has more than one row of ", listed(unique(rows$package[duplicated(rows$package)])))
+  if (!grepl("^[0-9]+[.][0-9]+[.][0-9]+$", version)) refuse("its version, '", version, "', is not a release of R")
+  version
+}
+
 #' One run's R code and compiled code as one coverage object of R's sources, rooted where
 #' covr's coverage of the R code is (or at `source_dir`).
 base_r_combine <- function(code, compiled, source_dir) {
