@@ -620,6 +620,19 @@ test_that("a source that isn't as it should be stops the run, names the file and
   root <- fake_r_source()
   base_r_prepare_source(root, "4.2.3")
   expect_error(base_r_prepare_source(root, "4.2.3"), "configure has .* 0 times")
+})
+
+test_that("a file that isn't there stops the run only in a release that needs it changed", {
+  for (f in c("configure", "tests/Makefile.common")) {
+    root <- fake_r_source()
+    file.remove(file.path(root, f))
+    before <- list.files(root, recursive = TRUE)
+    expect_error(base_r_prepare_source(root, "4.2.3"), sprintf("R 4.2.3's source has no %s", f))
+    expect_identical(list.files(root, recursive = TRUE), before)
+  }
+  # A later R that has moved its checks elsewhere has nothing to change here.
+  root <- fake_r_source(libcurl = "exit(0);")
   file.remove(file.path(root, "tests/Makefile.common"))
-  expect_error(base_r_prepare_source(root, "4.6.2"), "R 4.6.2's source has no tests/Makefile.common")
+  expect_error(base_r_prepare_source(root, "4.3.2"), "R 4.3.2's source has no tests/Makefile.common")
+  expect_identical(base_r_prepare_source(root, "4.7.0"), character())
 })

@@ -7,7 +7,8 @@
 # of the code that is measured: the file, the first release that needs no change, how often the text is
 # there before that, the text, what takes its place, and why.
 BASE_R_SOURCE_CHANGES <- list(
-  # The image has libcurl 8, with which these releases build and run as with 7.
+  # The image has libcurl 8, which these releases refuse. They build with it once this line is changed.
+  # Their downloads then don't ask for TCP keepalive, in src/modules, which is in no package's figures.
   list(file = "configure", fixed_in = "4.3.0", times = 1L,
        from = "#if LIBCURL_VERSION_MAJOR > 7\n  exit(1);\n", to = "#if LIBCURL_VERSION_MAJOR > 7\n  exit(0);\n",
        why = "it now accepts libcurl 8, as from R 4.3.0 on"),
@@ -19,15 +20,19 @@ BASE_R_SOURCE_CHANGES <- list(
 
 #' Changes the unpacked source of R `version` in `source_dir` where BASE_R_SOURCE_CHANGES says so, and
 #' gives what it changed as text, for the log. Every file is looked at first, whatever the release: if
-#' one has the text more or less often than expected, this stops, names the file and changes none.
+#' one has the text more or less often than expected, this stops, names the file and changes none. A
+#' file that isn't there has the text no times, as is right for a release that needs no change in it.
 base_r_prepare_source <- function(source_dir, version) {
   times <- function(n) sprintf(if (n == 1L) "%d time" else "%d times", n)
   changed <- lapply(BASE_R_SOURCE_CHANGES, function(change) {
     path <- file.path(source_dir, change$file)
-    if (!file.exists(path)) stop("R ", version, "'s source has no ", change$file, call. = FALSE)
+    expected <- if (numeric_version(version) < change$fixed_in) change$times else 0L
+    if (!file.exists(path)) {
+      if (expected) stop("R ", version, "'s source has no ", change$file, call. = FALSE)
+      return()
+    }
     text <- readChar(path, file.size(path), useBytes = TRUE)
     found <- sum(gregexpr(change$from, text, fixed = TRUE, useBytes = TRUE)[[1]] > 0L)
-    expected <- if (numeric_version(version) < change$fixed_in) change$times else 0L
     if (found != expected) {
       stop("R ", version, "'s ", change$file, " has '", trimws(gsub("\\s+", " ", change$from)), "' ", times(found),
            ", not ", expected, call. = FALSE)
@@ -320,8 +325,8 @@ base_r_check_steps <- function(codes) {
   invisible(TRUE)
 }
 
-#' The run's summary in Markdown, for the job summary and the release asset base-r-summary.md. Of the
-#' files no package owns it names every R file and the first 20 compiled ones.
+#' The run's summary in Markdown, for the job summary and the release asset base-r-summary-<version>.md.
+#' Of the files no package owns it names every R file and the first 20 compiled ones.
 base_r_summary <- function(rows, failures, unowned, info) {
   s <- rows$summary
   pct <- function(x) ifelse(is.na(x), "", sprintf("%.1f%%", x))
