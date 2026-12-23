@@ -63,9 +63,22 @@ test_that("a build, an instrumentation or a collection that fails leaves its exi
   }
 })
 
-test_that("a package's tests go on after the first that fails", {
+test_that("a package's tests go on after the first that fails, in every release of R", {
   # R CMD check stops at the first by default, and the files after it would count as code no test ran.
-  expect_match(run_step("R's tests", 0L)$make, "--no-stop-on-test-error", fixed = TRUE)
+  # R's makefiles hold the command in R3 up to R 4.3, and in RCHK from 4.4 on.
+  make <- run_step("R's tests", 0L)$make
+  options <- "--no-examples --no-manual --no-stop-on-test-error"
+  command <- paste("R_LIBS_USER=NULL $(top_builddir)/bin/R CMD check", options)
+  expect_match(make, paste0(" R3=", command, " RCHK=", command), fixed = TRUE)
+})
+
+test_that("the steps' own limits leave the job time to report", {
+  jobs <- yaml::read_yaml(test_path("..", "..", ".github", "workflows", "base-r.yml"))$jobs
+  run <- unlist(lapply(jobs$measure$steps, `[[`, "run"))
+  limits <- unlist(regmatches(run, gregexpr("(?<=timeout )[0-9]+(?=m )", run, perl = TRUE)))
+  expect_identical(as.integer(limits), c(40L, 30L, 30L, 15L, 200L, 25L))   # build, instrument, examples and their C code, tests, collect
+  expect_lte(sum(as.integer(limits)), 340)
+  expect_identical(jobs$measure[["timeout-minutes"]], 360L)
 })
 
 #' The artifacts the measure job keeps, by name: each with the condition it is kept under, whether it
@@ -258,4 +271,39 @@ test_that("no job names a shard before it knows the release of R", {
   steps <- unlist(lapply(workflow$jobs, `[[`, "steps"), recursive = FALSE)
   set <- c(names(workflow$env), unlist(lapply(c(unname(workflow$jobs), unname(steps)), function(x) names(x$env))))
   expect_false("SHARD_INDEX" %in% set)
+})
+
+#' Runs the step that unpacks R's source, with `source` for what CRAN has as R `version`, and gives its
+#' exit status, its output and the folder the source is in.
+source_step <- function(version, source, envir = parent.frame()) {
+  root <- withr::local_tempdir(.local_envir = envir)
+  for (d in c("bin", "src", "download", "served")) dir.create(file.path(root, d))
+  file.symlink(normalizePath(test_path("..", "..", "scripts")), file.path(root, "scripts"))
+  file.copy(source, file.path(root, "served"), recursive = TRUE)
+  file.rename(file.path(root, "served", basename(source)), file.path(root, "served", paste0("R-", version)))
+  writeLines(c("#!/bin/bash", 'while [ "$1" != -o ]; do shift; done', sprintf('tar -czf "$2" -C "$ROOT/served" "R-%s"', version)),
+             file.path(root, "bin/curl"))
+  Sys.chmod(file.path(root, "bin/curl"), "755")
+  writeLines(gsub("/opt/r/", paste0(root, "/"), workflow_step("R's source"), fixed = TRUE), file.path(root, "step.sh"))
+  log <- withr::with_envvar(
+    c(ROOT = root, SRC = file.path(root, "src"), R_VERSION = version, PATH = paste(file.path(root, "bin"), Sys.getenv("PATH"), sep = ":")),
+    withr::with_dir(root, suppressWarnings(system2(
+      "bash", c("--noprofile", "--norc", "-e", "-o", "pipefail", "step.sh"), stdout = TRUE, stderr = TRUE))))
+  list(status = c(attr(log, "status"), 0L)[1], log = as.character(log), src = file.path(root, "src"))
+}
+
+test_that("R's source is changed where its release needs it before R is built, and the log says how", {
+  got <- source_step("4.2.3", fake_r_source())
+  expect_identical(got$status, 0L, info = got$log)
+  expect_length(grep("^(configure|tests/Makefile.common): ", got$log), 2L)
+  expect_identical(readLines(file.path(got$src, "tests/Makefile.common"))[2], "\t  $(R3) --install=skip --no-build-vignettes \\")
+  got <- source_step("4.6.2", fake_r_source(libcurl = "exit(0);", checks = rep("$(RCHK)", 2)))
+  expect_identical(got$status, 0L, info = got$log)
+  expect_identical(got$log, "nothing to change in the source of R 4.6.2")
+})
+
+test_that("a source that can't be changed as expected stops the run before R is built", {
+  got <- source_step("4.2.3", fake_r_source(libcurl = "exit(0);"))
+  expect_identical(got$status, 1L)
+  expect_match(got$log, "R 4.2.3's configure has", all = FALSE)
 })

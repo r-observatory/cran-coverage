@@ -114,3 +114,19 @@ base_r_db <- function(version, summary = identity, files = NULL, functions = NUL
   upsert_coverage(con, summary(rows), child(files), child(functions))
   path
 }
+
+#' The two files of R's sources that base_r_prepare_source() may change, cut down to the lines around
+#' its text, in a new folder. `libcurl` is what configure does with libcurl 8, and `checks` holds the
+#' command by which each of the two rules for R's own packages runs R CMD check.
+fake_r_source <- function(libcurl = "exit(1);", checks = rep("$(top_builddir)/bin/R CMD check", 2), envir = parent.frame()) {
+  root <- withr::local_tempdir(.local_envir = envir)
+  dir.create(file.path(root, "tests"))
+  writeLines(c("#! /bin/sh", "# Andr\xe9's line, in latin1", "#ifdef LIBCURL_VERSION_MAJOR", "#if LIBCURL_VERSION_MAJOR > 7",
+               paste0("  ", libcurl), "#elif LIBCURL_VERSION_MAJOR == 7 && LIBCURL_VERSION_MINOR >= 28", "  exit(0);", "#else",
+               "  exit(1);", "#endif"), file.path(root, "configure"), useBytes = TRUE)
+  Sys.chmod(file.path(root, "configure"), "755")
+  writeLines(c("test-Packages1:", paste0("\t  ", checks, " --install=skip --no-build-vignettes \\"),
+               "test-Packages1-Recommended:", "\t    _R_CHECK_FORCE_SUGGESTS_=FALSE $(R3) --install=skip \\"),
+             file.path(root, "tests/Makefile.common"))
+  root
+}

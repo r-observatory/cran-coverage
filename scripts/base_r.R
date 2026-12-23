@@ -3,6 +3,43 @@
 # in the R it measures, which has covr and covr's imports and nothing else, so it loads neither
 # DBI nor RSQLite.
 
+# What earlier releases of R need changed in their sources before R is built, in files that hold none
+# of the code that is measured: the file, the first release that needs no change, how often the text is
+# there before that, the text, what takes its place, and why.
+BASE_R_SOURCE_CHANGES <- list(
+  # The image has libcurl 8, with which these releases build and run as with 7.
+  list(file = "configure", fixed_in = "4.3.0", times = 1L,
+       from = "#if LIBCURL_VERSION_MAJOR > 7\n  exit(1);\n", to = "#if LIBCURL_VERSION_MAJOR > 7\n  exit(0);\n",
+       why = "it now accepts libcurl 8, as from R 4.3.0 on"),
+  # The checks of R's own packages, by one rule for a single core and one for several. The workflow
+  # sets R3 so that a package's tests go on after the first that fails.
+  list(file = "tests/Makefile.common", fixed_in = "4.3.3", times = 2L,
+       from = "$(top_builddir)/bin/R CMD check --install=skip", to = "$(R3) --install=skip",
+       why = "the checks of R's own packages now take their command from R3, as in R 4.3.3"))
+
+#' Changes the unpacked source of R `version` in `source_dir` where BASE_R_SOURCE_CHANGES says so, and
+#' gives what it changed as text, for the log. Every file is looked at first, whatever the release: if
+#' one has the text more or less often than expected, this stops, names the file and changes none.
+base_r_prepare_source <- function(source_dir, version) {
+  times <- function(n) sprintf(if (n == 1L) "%d time" else "%d times", n)
+  changed <- lapply(BASE_R_SOURCE_CHANGES, function(change) {
+    path <- file.path(source_dir, change$file)
+    if (!file.exists(path)) stop("R ", version, "'s source has no ", change$file, call. = FALSE)
+    text <- readChar(path, file.size(path), useBytes = TRUE)
+    found <- sum(gregexpr(change$from, text, fixed = TRUE, useBytes = TRUE)[[1]] > 0L)
+    expected <- if (numeric_version(version) < change$fixed_in) change$times else 0L
+    if (found != expected) {
+      stop("R ", version, "'s ", change$file, " has '", trimws(gsub("\\s+", " ", change$from)), "' ", times(found),
+           ", not ", expected, call. = FALSE)
+    }
+    if (found) list(path = path, text = gsub(change$from, change$to, text, fixed = TRUE, useBytes = TRUE),
+                    did = paste0(change$file, ": ", change$why))
+  })
+  changed <- Filter(Negate(is.null), changed)
+  for (x in changed) writeBin(charToRaw(x$text), x$path)
+  vapply(changed, `[[`, character(1), "did")
+}
+
 #' A file name relative to R's source folder, whether covr gave it absolute under `root` or
 #' already relative.
 base_r_relative <- function(file, root) {
