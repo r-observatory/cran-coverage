@@ -137,10 +137,10 @@ only replace the files of the release it measured.
   they now take it from the make variable `R3`, as R 4.3.3 does, so that
   `--no-stop-on-test-error` reaches it. If the text to change isn't there just as
   expected, or is there in a later release, the run stops before the build.
-- **Time limits.** The build, the examples, the tests and the collection each
-  have a time limit. A step that reaches it publishes nothing, the run fails,
-  and the shard on the release stays as it was. When that step is the build, the
-  examples or the tests, only the logs are kept.
+- **Time limits.** The build, the instrumenting, the examples, the tests and the
+  collection each have a time limit. When a step reaches it, nothing is
+  published, the run fails, and the shard on the release stays as it was. Unless
+  that step is the collection, only the logs are kept.
 - **A run that stops.** When the collection or the shard step fails, the run
   keeps what it had measured by then as the artifact `base-r-stopped`, for 90
   days: up to five files, the two coverage objects, `info.rds`, `failures.rds`
@@ -159,8 +159,9 @@ does. Its inputs:
   summary and what the rows were made of stay as the run's `base-r` artifact for
   90 days, for a look first.
 - `-f from_run=<run id>` measures nothing and publishes that run's artifact, so
-  what is published is what was looked at. The artifact says which release of R
-  it is, and `r_version` changes nothing.
+  what is published is what was looked at. Leave `r_version` out: the artifact
+  says which release of R it is. An `r_version` doesn't change what is published,
+  but one out of range still makes the run end as failed.
 
 To add an earlier release, measure it, compare it with the next newer one that
 has been measured, and publish it when each large difference has a known cause.
@@ -175,11 +176,14 @@ gh workflow run base-r.yml -f from_run=<run id>
 ```
 
 The comparison is a table of the 14 packages in both releases. For each package
-whose share moved by 2 points or more, or that didn't end `ok`, it lists the
-files and functions whose lines run changed most and the files that only one of
-the two has. R's tests include the checks of the recommended packages R ships
-with, so a newer version of one of those can move a figure when R's own code has
-not changed.
+whose share moved by 2 points or more, that has a share in only one of them, or
+that didn't end `ok`, it lists the files and functions that moved the share most,
+and the files that only one of the two has. Each has its effect in points of the
+package's share, so new code that no test runs is listed too. The points of all
+files and of compiled code add up to the change by R's tests.
+
+R's tests include the checks of the recommended packages R ships with, so a newer
+version of one of those can move a figure when R's own code has not changed.
 
 The `publish` job waits for any `update.yml` run, and a newer one queued behind it
 can cancel the wait. Then re-run that job alone (`gh run rerun --job <publish job
