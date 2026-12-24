@@ -16,7 +16,12 @@ BASE_R_SOURCE_CHANGES <- list(
   # sets R3 so that a package's tests go on after the first that fails.
   list(file = "tests/Makefile.common", fixed_in = "4.3.3", times = 2L,
        from = "$(top_builddir)/bin/R CMD check --install=skip", to = "$(R3) --install=skip",
-       why = "the checks of R's own packages now take their command from R3, as in R 4.3.3"))
+       why = "the checks of R's own packages now take their command from R3, as in R 4.3.3"),
+  # stats' test of nlm(). On the image's Ubuntu one estimate is off by a little more than these releases
+  # allow, and the test stops there. R 4.2.2 allows this much (r82662) and no more for any other number.
+  list(file = "src/library/stats/tests/nlm.R", fixed_in = "4.2.2", times = 1L,
+       from = "est = c(2e-5,  1e-10, 1e-14)", to = "est = c(1e-4,  1e-10, 1e-14)",
+       why = "stats' test of nlm() now allows 1e-4 for one estimate, as from R 4.2.2 on"))
 
 #' Changes the unpacked source of R `version` in `source_dir` where BASE_R_SOURCE_CHANGES says so, and
 #' gives what it changed as text, for the log. Every file is looked at first, whatever the release: if

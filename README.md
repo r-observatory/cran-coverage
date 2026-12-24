@@ -129,14 +129,17 @@ only replace the files of the release it measured.
   `test_error` only when its own examples, or the tests in its own folder,
   failed, or its check stopped before running them. R's other failing tests are listed in the summary and blamed on no
   package. A package covr did not instrument gets `covr_error` and no figures.
-- **Changes to R's source.** The older releases need a change or two before they
-  are built, and `base_r_prepare_source()` makes them. None is in code that is
+- **Changes to R's source.** The older releases need up to three changes before
+  they are built, and `base_r_prepare_source()` makes them. None is in code that is
   measured. R 4.1.0 to 4.2.3 refuse libcurl 8, which the image has, in one line
   of `configure`; that line now accepts it. R 4.1.0 to 4.3.2 write out the
   command that checks R's own packages in two lines of `tests/Makefile.common`;
   they now take it from the make variable `R3`, as R 4.3.3 does, so that
-  `--no-stop-on-test-error` reaches it. If the text to change isn't there just as
-  expected, or is there in a later release, the run stops before the build.
+  `--no-stop-on-test-error` reaches it. R 4.1.0 to 4.2.1 stop in stats' test of
+  `nlm()` on the Ubuntu the image has, over one estimate that is off by more than
+  2e-5; the test now allows 1e-4, as R 4.2.2 does. If the text to change isn't
+  there just as expected, or is there in a later release, the run stops before the
+  build.
 - **Time limits.** The build, the instrumenting, the examples, the tests and the
   collection each have a time limit. When a step reaches it, nothing is
   published, the run fails, and the shard on the release stays as it was. Unless
