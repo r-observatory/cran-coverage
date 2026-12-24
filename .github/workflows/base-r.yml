@@ -159,7 +159,7 @@ jobs:
             "https://cloud.r-project.org/src/base/R-${R_VERSION%%.*}/R-${R_VERSION}.tar.gz"
           tar -xzf /opt/r/download/R.tar.gz -C "$SRC" --strip-components=1
           rm -rf /opt/r/download
-          # Releases before 4.3.3 need two or three lines changed, in files that hold no measured code.
+          # Releases before 4.3.3 need two to four lines changed, in files that hold no measured code.
           Rscript -e '
             source("scripts/config.R"); source("scripts/base_r.R")
             version <- Sys.getenv("R_VERSION")
