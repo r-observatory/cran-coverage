@@ -560,17 +560,18 @@ test_that("merging an earlier release's shard leaves the current one's rows as t
   expect_identical(earlier[[2]]$lines_total, c(8L, 19L))
 })
 
-#' The text of the two files under `root` that base_r_prepare_source() may change, one string each.
-r_source_text <- function(root) vapply(c("configure", "tests/Makefile.common"), function(f) {
+#' The text of the three files under `root` that base_r_prepare_source() may change, one string each.
+r_source_text <- function(root) vapply(c("configure", "tests/Makefile.common", "src/library/stats/tests/nlm.R"), function(f) {
   rawToChar(readBin(file.path(root, f), "raw", 1e5))
 }, character(1))
 
-test_that("R 4.1.0 to 4.2.3 get both changes, and nothing else in the files changes", {
+test_that("R 4.1.0 to 4.2.3 get the changes to configure and the checks, and nothing else in the files changes", {
   for (version in c("4.1.0", "4.2.3")) {
-    root <- fake_r_source()
+    old <- version == "4.1.0"
+    root <- fake_r_source(nlm = if (old) "2e-5" else "1e-4")
     before <- r_source_text(root)
     did <- base_r_prepare_source(root, version)
-    expect_length(did, 2L)
+    expect_length(did, if (old) 3L else 2L)
     expect_match(did[1], "^configure: ")
     expect_match(did[2], "^tests/Makefile.common: ")
     after <- r_source_text(root)
@@ -581,6 +582,19 @@ test_that("R 4.1.0 to 4.2.3 get both changes, and nothing else in the files chan
                           before[["tests/Makefile.common"]], fixed = TRUE))
     expect_identical(lengths(regmatches(after[[2]], gregexpr("$(R3) --install=skip", after[[2]], fixed = TRUE))), 3L)
     expect_identical(format(file.mode(file.path(root, "configure"))), "755")
+    if (!old) expect_identical(after[[3]], before[[3]])
+  }
+})
+
+test_that("R 4.1.0 to 4.2.1 get the tolerance R 4.2.2 gave stats' test of nlm(), and no other number changes", {
+  for (version in c("4.1.0", "4.1.3", "4.2.0", "4.2.1")) {
+    root <- fake_r_source(nlm = "2e-5")
+    before <- r_source_text(root)[[3]]
+    did <- base_r_prepare_source(root, version)
+    expect_match(did[3], "^src/library/stats/tests/nlm.R: .*R 4.2.2")
+    after <- r_source_text(root)[[3]]
+    expect_identical(after, sub("2e-5", "1e-4", before, fixed = TRUE))
+    expect_false(identical(after, before))
   }
 })
 
@@ -591,7 +605,8 @@ test_that("R 4.3.0 to 4.3.2 get the change to the checks only, and later release
     did <- base_r_prepare_source(root, version)
     expect_length(did, 1L)
     expect_match(did, "^tests/Makefile.common: ")
-    expect_identical(r_source_text(root) == before, c(configure = TRUE, "tests/Makefile.common" = FALSE))
+    expect_identical(r_source_text(root) == before,
+                     c(configure = TRUE, "tests/Makefile.common" = FALSE, "src/library/stats/tests/nlm.R" = TRUE))
   }
   for (version in c("4.3.3", "4.4.0", "4.6.2", "4.10.0", "5.0.0")) {
     root <- fake_r_source(libcurl = "exit(0);", checks = rep(if (version == "4.3.3") "$(R3)" else "$(RCHK)", 2))
@@ -613,7 +628,9 @@ test_that("a source that isn't as it should be stops the run, names the file and
   stops("4.2.3", "R 4.2.3's tests/Makefile.common has .* 1 time, not 2", checks = c(literal, "$(R3)"))
   stops("4.2.3", "R 4.2.3's tests/Makefile.common has .* 3 times, not 2", checks = rep(literal, 3))
   stops("4.3.2", "R 4.3.2's tests/Makefile.common has .* 0 times, not 2", libcurl = "exit(0);", checks = c("$(R3)", "$(R3)"))
+  stops("4.2.1", "R 4.2.1's src/library/stats/tests/nlm.R has .* 0 times, not 1")
   # From the release that has the text as it should be, there is nothing to change.
+  stops("4.2.2", "R 4.2.2's src/library/stats/tests/nlm.R has .* 1 time, not 0", nlm = "2e-5")
   stops("4.3.0", "R 4.3.0's configure has .* 1 time, not 0")
   stops("4.3.3", "R 4.3.3's tests/Makefile.common has .* 2 times, not 0", libcurl = "exit(0);")
 
@@ -630,6 +647,9 @@ test_that("a file that isn't there stops the run only in a release that needs it
     expect_error(base_r_prepare_source(root, "4.2.3"), sprintf("R 4.2.3's source has no %s", f))
     expect_identical(list.files(root, recursive = TRUE), before)
   }
+  root <- fake_r_source(nlm = "2e-5")
+  file.remove(file.path(root, "src/library/stats/tests/nlm.R"))
+  expect_error(base_r_prepare_source(root, "4.2.1"), "R 4.2.1's source has no src/library/stats/tests/nlm.R")
   # A later R that has moved its checks elsewhere has nothing to change here.
   root <- fake_r_source(libcurl = "exit(0);")
   file.remove(file.path(root, "tests/Makefile.common"))
