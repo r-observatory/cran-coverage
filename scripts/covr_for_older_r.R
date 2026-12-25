@@ -204,8 +204,11 @@ covr_adapt <- function(dir, r) {
     # After its last #include.
     change("src/reassign.c", "#include <stdint.h> // for uint64_t\n", paste0("#include <stdint.h> // for uint64_t\n", COVR_MACROS),
            "it has two macros that R before 3.3.0 and before 3.0.3 lacks"))
+  # Over a copy from an earlier run into the same folder.
+  if (!file.copy(OLDER_R, file.path(dir, "R/aaa-older-r.R"), overwrite = TRUE)) {
+    stop("can't copy ", OLDER_R, " to covr's R/aaa-older-r.R", call. = FALSE)
+  }
   for (file in ls(texts)) write_text(texts[[file]], file.path(dir, file))
-  file.copy(OLDER_R, file.path(dir, "R/aaa-older-r.R"))
   # For covr's own tests and vignettes, and the checksums of the files as they were.
   unlink(file.path(dir, c("tests", "vignettes", "build", "MD5")), recursive = TRUE)
   c(did, "R/aaa-older-r.R: stand-ins for functions that base R did not have yet")

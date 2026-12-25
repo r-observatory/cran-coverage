@@ -188,8 +188,8 @@ jobs:
             # C and Fortran as compilers read them when these releases came out: today's stop at their code.
             cflags+=" -w -std=gnu99 -fcommon"
             fflags+=" -w -std=legacy -fallow-argument-mismatch"
-            # Later releases take FCFLAGS from FFLAGS by themselves. These build tcltk only when they are told
-            # where Tcl's and Tk's settings are.
+            # From R 3.6.0 on configure takes FCFLAGS from FFLAGS by itself. Up to 3.6.0 it looks for Tcl's and Tk's
+            # settings in /usr/lib64, where Ubuntu has none, and leaves out tcltk. Both do no harm in later releases.
             options+=(FCFLAGS="$fflags")
             for name in tcl tk; do
               settings=$(find /usr/lib -name "${name}Config.sh" -print -quit)

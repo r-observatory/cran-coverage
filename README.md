@@ -223,14 +223,18 @@ nothing here applies.
 - **Building R.** Before 4.0.0 the C and Fortran compilers are told to read the code
   as compilers did then (`-std=gnu99 -fcommon`, and `-std=legacy
   -fallow-argument-mismatch`), since today's stop at it. Their warnings are off. R's
-  `configure` is told where Tcl and Tk are, as it leaves out tcltk otherwise.
+  `configure` also gets two things that it finds by itself in later releases: the
+  flags for newer Fortran (`FCFLAGS`), which it takes from `FFLAGS` since 3.6.0, and
+  where Tcl and Tk are. Up to 3.6.0 it looks for those in `/usr/lib64`, where Ubuntu
+  doesn't have them, and leaves out tcltk.
 - **Time zone.** R's tests run in Vienna's time zone. In UTC, the container's, one
   test stops all of `reg-tests-1d.R` in R 3.4.0 to 4.0.5. From R 4.1.0 on that test
   names Vienna's zone itself.
 - **A test that fails in R 3.0.** Up to R 3.1, R reads on at the wrong place in a file
   after its child processes end. So `multicore2`, a test of parallel, ends with an
   error in 3.0.x, after its last line, and parallel gets `test_error`. Its figures
-  lose nothing by it, as parallel's other tests still run.
+  lose nothing by it: to R CMD check parallel has one test file, `Master.R`, which
+  runs the others itself and goes on after one that fails.
 
 ## Feedback
 

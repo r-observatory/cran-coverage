@@ -385,6 +385,21 @@ test_that("a covr whose lines are gone, or there twice, is not adapted, and stay
   expect_identical(hashes(dir), before)
 })
 
+test_that("covr gets the stand-ins as they are now, and a copy of them that fails stops the run", {
+  dir <- covr_source()
+  copy <- file.path(dir, "R/aaa-older-r.R")
+  writeLines("# From an earlier run into the same folder.", copy)
+  covr_adapt(dir, "4.0.5")
+  expect_identical(readLines(copy), readLines(file.path(scripts, "older_r.R")))
+
+  dir <- covr_source()
+  before <- hashes(dir)
+  adapt <- covr_adapt
+  environment(adapt) <- list2env(list(OLDER_R = file.path(dir, "none.R")), parent = environment(covr_adapt))
+  expect_error(adapt(dir, "4.0.5"), "can't copy .*none.R to covr's R/aaa-older-r.R")
+  expect_identical(hashes(dir), before)
+})
+
 #' The folder of copies of CRAN that `copies` describes, as cran_copies() gives them, as the address
 #' covr_read_copies() takes. Each package has a source with its DESCRIPTION, and covr is the pinned one.
 served_sources <- function(copies, envir = parent.frame()) {

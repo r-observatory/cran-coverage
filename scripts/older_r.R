@@ -20,6 +20,7 @@ if (getRversion() < "3.3.0") {
     if (!length(x) || !length(suffix)) return(logical())
     substring(x, nchar(x) - nchar(suffix) + 1L, nchar(x)) == suffix
   }
+  # R's own also refuses an encoded surrogate and a byte past U+10FFFF, which iconv() can let through.
   validUTF8 <- function(x) is.na(x) | !is.na(iconv(x, "UTF-8", "UTF-8"))
 }
 
