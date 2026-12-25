@@ -281,28 +281,36 @@ test_that("covr's R code differs in the lines that need it, and gets the stand-i
   expect_true("record(" %in% got$new)
 })
 
+#' The value that the only assignment to `name` in `file` of covr's source gets, as code. covr's source is read
+#' here and never run: the tests evaluate what adapting it put in, and nothing else.
+assigned <- function(dir, file, name) {
+  look <- function(x) {
+    if (is.call(x) && identical(x[[1]], as.name("<-")) && identical(x[[2]], as.name(name))) return(list(x[[3]]))
+    if (is.call(x) || is.expression(x)) unlist(lapply(as.list(x), function(y) if (!missing(y)) look(y)), recursive = FALSE)
+  }
+  found <- look(parse(file.path(dir, file), keep.source = FALSE, encoding = "UTF-8"))
+  expect_length(found, 1L)
+  found[[1]]
+}
+
 test_that("covr finds where base's loader reads an environment, in the words of every release", {
-  code <- new.env()
   dir <- covr_source()
   covr_adapt(dir, "4.0.5")
-  sys.source(file.path(dir, "R/base_r.R"), code)
-  # The lines of base's loader that covr looks for, up to R 4.0.0 and from R 4.0.1 on.
+  key_line <- assigned(dir, "R/base_r.R", "key_line")
+  # The lines of base's loader around it, up to R 4.0.0 and from R 4.0.1 on.
   for (key in c("            key <- getFromFrame(n, env)", "            key <- env[[n]]")) {
     lines <- c("            e <- mkenv()", key, "            data <- lazyLoadDBfetch(key, datafile, compressed, envhook)",
                "                attributes(e) <- data$attributes")
-    got <- code$add_lazy_environments(lines)
-    expect_identical(got[2:4], c(key, "            ekey <- if (is.list(key)) key$eagerKey else key",
-                                 "            data <- lazyLoadDBfetch(ekey, datafile, compressed, envhook)"))
+    expect_identical(eval(key_line, list(lines = lines)), 2L, info = key)
   }
 })
 
 test_that("before R 3.1.0 covr's record of a function holds what a list of the same names would", {
   dir <- covr_source()
   covr_adapt(dir, "3.0.3")
-  code <- new.env()
-  sys.source(file.path(dir, "R/replace.R"), code)
   f <- function(x) x
-  record <- code$record(env = globalenv(), name = as.name("f"), orig_value = 1, target_value = f, new_value = NULL)
+  record <- eval(assigned(dir, "R/replace.R", "record"))(
+    env = globalenv(), name = as.name("f"), orig_value = 1, target_value = f, new_value = NULL)
   # An environment: that R copies what it puts in a list, and covr changes the function itself.
   expect_true(is.environment(record))
   expect_setequal(ls(record), c("env", "name", "orig_value", "target_value", "new_value"))
@@ -466,6 +474,6 @@ test_that("the stand-ins for packages install, and give covr's messages", {
     "cat(rlang::is_interactive(), is.null(rlang::check_installed(\"stats\")), \"\\n\")",
     "writeLines(tryCatch(rlang::check_installed(\"not.there\"), error = conditionMessage))",
     "writeLines(tryCatch(digest::digest(1), error = conditionMessage))"))
-  expect_identical(R("Rscript", c("--no-init-file", said)),
+  expect_identical(R("Rscript", c("--vanilla", said)),
                    c("Can't find {.path x}.", "Look again.", "abc", "FALSE TRUE ", "not.there is not installed", "digest is a stand-in"))
 })

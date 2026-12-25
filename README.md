@@ -63,8 +63,9 @@ queued, measured, failed and left.
 `.github/workflows/base-r.yml` measures the 14 packages that ship with R:
 base, compiler, datasets, graphics, grDevices, grid, methods, parallel,
 splines, stats, stats4, tcltk, tools and utils. It measures one release of R in
-each run: the current one, or by hand any release from 4.1.0 on. covr 4 needs
-R 4.1.0, so releases before that can't be measured this way.
+each run: the current one, or by hand any release from 3.0.0 on. covr 4 asks for
+R 4.1.0, so for a release before that the run adapts it (see "Releases before
+4.1.0" below).
 
 Once a week it looks at the current release (from r-hub), and measures it only
 when it has not been measured with the covr of the pinned PPM snapshot. So a new
@@ -125,21 +126,25 @@ only replace the files of the release it measured.
   `functions_not_measured` counts them for each package. datasets has no
   functions, so it has nothing to measure.
 - **Failures.** A failing check keeps the figures, and a package's other tests
-  still run (`--no-stop-on-test-error`). A package gets
+  still run (`--no-stop-on-test-error`, which R has since 3.4.0: before that, the
+  tests after a package's first failing one don't run). A package gets
   `test_error` only when its own examples, or the tests in its own folder,
   failed, or its check stopped before running them. R's other failing tests are listed in the summary and blamed on no
   package. A package covr did not instrument gets `covr_error` and no figures.
 - **Changes to R's source.** The older releases need up to three changes before
   they are built, and `base_r_prepare_source()` makes them. None is in code that is
-  measured. R 4.1.0 to 4.2.3 refuse libcurl 8, which the image has, in one line
-  of `configure`; that line now accepts it. R 4.1.0 to 4.3.2 write out the
-  command that checks R's own packages in two lines of `tests/Makefile.common`;
-  they now take it from the make variable `R3`, as R 4.3.3 does, so that
-  `--no-stop-on-test-error` reaches it. R 4.1.0 to 4.2.1 stop in stats' test of
-  `nlm()` on the Ubuntu the image has, over one estimate that is off by more than
-  2e-5; the test now allows 1e-4, as R 4.2.2 does. If the text to change isn't
-  there just as expected, or is there in a later release, the run stops before the
-  build.
+  measured. If the text to change isn't there just as often as expected, or is there
+  in a release that shouldn't have it, the run stops before the build.
+  - R 3.2.0, 3.2.1 and 3.3.0 to 4.2.3 refuse libcurl 8, which the image has, in one
+    line of `configure`; that line now accepts it. Before 3.2.0 R asks nothing of
+    libcurl, and 3.2.2 to 3.2.5 accept it as they are.
+  - R up to 4.3.2 writes out the command that checks R's own packages in
+    `tests/Makefile.common`, in one line up to 3.0.3 and in two from 3.1.0 on. They
+    now take it from the make variable `R3`, as R 4.3.3 does, so that
+    `--no-stop-on-test-error` reaches it.
+  - R 3.5.0 to 4.2.1 stop in stats' test of `nlm()` on the Ubuntu the image has,
+    over one estimate that is off by more than 2e-5; the test now allows 1e-4, as
+    R 4.2.2 does.
 - **Time limits.** The build, the instrumenting, the examples, the tests and the
   collection each have a time limit. When a step reaches it, nothing is
   published, the run fails, and the shard on the release stays as it was. Unless
@@ -154,7 +159,7 @@ only replace the files of the release it measured.
 Run it by hand with `gh workflow run base-r.yml`, which does what the weekly run
 does. Its inputs:
 
-- `-f r_version=4.5.3` measures that release. It must be 4.1.0 or later and not
+- `-f r_version=4.5.3` measures that release. It must be 3.0.0 or later and not
   newer than the current one. If its shard is on the release and of the covr in
   use, the run ends there.
 - `-f force=true` measures even then.
@@ -192,6 +197,40 @@ The `publish` job waits for any `update.yml` run, and a newer one queued behind 
 can cancel the wait. Then re-run that job alone (`gh run rerun --job <publish job
 id>`): it takes the shard from the artifact. The figures reach the public database
 with the next `update.yml` run.
+
+### Releases before 4.1.0
+
+These are measured with the same version of covr as all others, adapted by
+`scripts/covr_for_older_r.R`. What covr counts doesn't change: which lines there
+are, and which of them ran, is worked out by covr's own code. From R 4.1.0 on
+nothing here applies.
+
+- **covr's packages.** covr needs a few other packages. Each is taken from CRAN as
+  it was on a day when it still allowed that release of R, from Posit's dated
+  copies (`CRAN_COPIES`). Where none does, the one that asks for the least is
+  taken, and what it asks of R is lifted. The run stops when a copy can't be read,
+  or lacks a package that an older copy has.
+- **Stand-ins for packages.** cli and rlang don't run before R 3.2.0, and digest and
+  yaml don't before 3.1.0. covr uses them for messages and for things that R's own
+  coverage doesn't need, so small packages of the same names take their place.
+- **covr itself.** It no longer asks for R 4.1.0, nor for httr2 and curl, which only
+  its uploads use. `scripts/older_r.R` gives it the functions that base R did not
+  have yet. It adds lines to the loader script of base, and now also knows the words
+  that script had up to R 4.0.0. Its C code gets two macros that R has since 3.0.3
+  and 3.3.0. Before 3.1.0 R copies a function that is put in a list, and covr has to
+  change the function itself, so two places do without a list. If a line to change
+  isn't there exactly once, the run stops and names the file.
+- **Building R.** Before 4.0.0 the C and Fortran compilers are told to read the code
+  as compilers did then (`-std=gnu99 -fcommon`, and `-std=legacy
+  -fallow-argument-mismatch`), since today's stop at it. Their warnings are off. R's
+  `configure` is told where Tcl and Tk are, as it leaves out tcltk otherwise.
+- **Time zone.** R's tests run in Vienna's time zone. In UTC, the container's, one
+  test stops all of `reg-tests-1d.R` in R 3.4.0 to 4.0.5. From R 4.1.0 on that test
+  names Vienna's zone itself.
+- **A test that fails in R 3.0.** Up to R 3.1, R reads on at the wrong place in a file
+  after its child processes end. So `multicore2`, a test of parallel, ends with an
+  error in 3.0.x, after its last line, and parallel gets `test_error`. Its figures
+  lose nothing by it, as parallel's other tests still run.
 
 ## Feedback
 

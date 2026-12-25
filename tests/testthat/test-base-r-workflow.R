@@ -13,29 +13,43 @@ workflow_step <- function(name) {
   substring(body[seq_len(which(c(!inside, TRUE))[1] - 1L)], indent + 1L)
 }
 
-run_step <- function(name, code) {
-  root <- withr::local_tempdir()
-  for (d in c("bin", "src", "build/bin", "build/tests", "traces", "out")) dir.create(file.path(root, d), recursive = TRUE)
+#' Runs a measuring step for R `version` in a new folder, with stand-ins for the commands it calls: make and the
+#' built Rscript end with `code`, and `stubs` maps the path of any other to its lines. `system_files` are what the
+#' step finds under /usr. Gives its exit status and output, what it left in steps.tsv and GITHUB_ENV, what make and
+#' configure were given, the time zone make ran in, and what the stubs wrote to calls.txt.
+run_step <- function(name, code, version = "4.6.2", stubs = list(),
+                     system_files = c("lib/x86_64-linux-gnu/tclConfig.sh", "lib/x86_64-linux-gnu/tkConfig.sh",
+                                      "share/zoneinfo/Europe/Vienna")) {
+  root <- normalizePath(withr::local_tempdir())
+  for (d in c("bin", "src", "build/bin", "build/tests", "traces", "out", "covr-lib", "usr")) dir.create(file.path(root, d), recursive = TRUE)
+  for (f in file.path(root, "usr", system_files)) {
+    dir.create(dirname(f), recursive = TRUE, showWarnings = FALSE)
+    file.create(f)
+  }
+  file.symlink(normalizePath(test_path("..", "..", "scripts")), file.path(root, "scripts"))
   stub <- function(path, ...) {
     writeLines(c("#!/bin/bash", ...), file.path(root, path))
     Sys.chmod(file.path(root, path), "755")
   }
   stub("bin/make", 'if [ "$1" = -s ]; then cat > /dev/null; echo Packages; exit 0; fi', 'echo "$*" >> "$ROOT/make.txt"',
-       paste("exit", code))
+       'echo "${TZ-unset}" >> "$ROOT/tz.txt"', paste("exit", code))
   stub("bin/timeout", "shift", 'exec "$@"')
   stub("bin/xvfb-run", "shift", 'exec "$@"')
-  stub("build/bin/Rscript", paste("exit", if (name == "R's examples") 0L else code))
-  stub("src/configure", "exit 0")
+  stub("build/bin/Rscript", 'echo "$*" >> "$ROOT/calls.txt"', paste("exit", if (name == "R's examples") 0L else code))
+  stub("src/configure", 'printf "%s\\n" "$@" > "$ROOT/configure.txt"')
+  for (path in names(stubs)) stub(path, stubs[[path]])
   script <- file.path(root, "step.sh")
-  writeLines(gsub("/opt/r/", paste0(root, "/"), workflow_step(name), fixed = TRUE), script)
-  status <- withr::with_envvar(
+  lines <- gsub("/opt/r/", paste0(root, "/"), workflow_step(name), fixed = TRUE)
+  writeLines(gsub("/usr/", paste0(root, "/usr/"), lines, fixed = TRUE), script)
+  log <- withr::with_envvar(
     c(ROOT = root, SRC = file.path(root, "src"), BUILD = file.path(root, "build"), TRACES = file.path(root, "traces"),
-      STEPS = file.path(root, "steps.tsv"), GITHUB_ENV = file.path(root, "env"),
-      PATH = paste(file.path(root, "bin"), Sys.getenv("PATH"), sep = ":")),
+      COVR_LIB = file.path(root, "covr-lib"), STEPS = file.path(root, "steps.tsv"), GITHUB_ENV = file.path(root, "env"),
+      R_VERSION = version, COVR_VERSION = "4.1.0", TZ = NA, PATH = paste(file.path(root, "bin"), Sys.getenv("PATH"), sep = ":")),
     withr::with_dir(root, suppressWarnings(system2(
-      "bash", c("--noprofile", "--norc", "-e", "-o", "pipefail", script), stdout = FALSE, stderr = FALSE))))
-  read <- function(f) if (file.exists(file.path(root, f))) readLines(file.path(root, f)) else character()
-  list(status = status, steps = read("steps.tsv"), env = read("env"), make = read("make.txt"),
+      "bash", c("--noprofile", "--norc", "-e", "-o", "pipefail", script), stdout = TRUE, stderr = TRUE))))
+  read <- function(f) if (file.exists(file.path(root, f))) gsub(root, "", readLines(file.path(root, f)), fixed = TRUE) else character()
+  list(status = c(attr(log, "status"), 0L)[1], log = gsub(root, "", log, fixed = TRUE), steps = read("steps.tsv"), env = read("env"),
+       make = read("make.txt"), tz = read("tz.txt"), configure = read("configure.txt"), calls = read("calls.txt"),
        out_steps = read("out/steps.tsv"))
 }
 
@@ -202,11 +216,17 @@ test_that("the due check reads the shard of the release asked for, and no other"
   expect_length(due_step("4.5.2", release)$downloads, 0L)
 })
 
-test_that("a release before 4.1.0, or after the current one, is not measured", {
-  for (version in c("4.0.5", "4.7.0", "4.5", "latest")) {
+test_that("a release before 3.0.0, or after the current one, is not measured", {
+  for (version in c("2.15.3", "4.7.0", "4.6.10", "4.5", "latest")) {
     got <- due_step(version, list())
     expect_identical(got$status, 1L, info = version)
     expect_length(got$output, 0L)
+  }
+  expect_match(due_step("2.15.3", list())$log, "R 2.15.3 is not between 3.0.0 and the current release, 4.6.2", all = FALSE)
+  for (version in c("3.0.0", "3.6.3", "4.0.5", "4.6.2")) {
+    got <- due_step(version, list())
+    expect_identical(got$status, 0L, info = got$log)
+    expect_identical(got$output[1:2], c("due=true", paste0("r_version=", version)))
   }
 })
 
@@ -306,4 +326,177 @@ test_that("a source that can't be changed as expected stops the run before R is 
   got <- source_step("4.2.3", fake_r_source(libcurl = "exit(0);"))
   expect_identical(got$status, 1L)
   expect_match(got$log, "R 4.2.3's configure has", all = FALSE)
+})
+
+#' What older_than() in scripts/r_versions.sh says for R `version`: TRUE when it is before `release`.
+older_than <- function(version, release) {
+  asks <- withr::local_tempfile(lines = c(sprintf("source '%s'", test_path("..", "..", "scripts", "r_versions.sh")),
+                                          sprintf("if older_than %s; then exit 0; else exit 3; fi", release)))
+  status <- withr::with_envvar(c(R_VERSION = version), suppressWarnings(system2("bash", asks, stdout = FALSE, stderr = FALSE)))
+  if (status == 0L) TRUE else if (status == 3L) FALSE else NA
+}
+
+test_that("releases are compared by their numbers, not as text", {
+  expect_true(older_than("3.9.9", "3.10.0"))
+  expect_false(older_than("3.10.0", "3.9.9"))
+  expect_false(older_than("3.2.10", "3.2.5"))
+  expect_true(older_than("3.2.5", "3.2.10"))
+  expect_true(older_than("4.0.5", "4.1.0"))
+  expect_false(older_than("4.1.0", "4.1.0"))
+  expect_false(older_than("4.10.0", "4.1.0"))
+  expect_true(older_than("3.6.3", "4.0.0"))
+  expect_true(older_than("2.15.3", "3.0.0"))
+  expect_false(older_than("10.0.0", "4.0.0"))
+  # Without a release to ask about, no step goes on as if it were a new one.
+  expect_identical(older_than(NA, "4.1.0"), NA)
+})
+
+test_that("releases from 4.1.0 on get the tools they had, and older ones what they need besides", {
+  apt <- function(version) {
+    got <- run_step("Tools to build R, and the image R's packages for the shard", 0L, version, list(
+      "bin/apt-get" = 'echo "$*" >> "$ROOT/calls.txt"', "bin/Rscript" = "exit 0", "bin/nproc" = "echo 4"))
+    expect_identical(got$status, 0L, info = got$log)
+    strsplit(sub("^install -y --no-install-recommends ", "", grep("^install ", got$calls, value = TRUE)), " ")[[1]]
+  }
+  today <- c("build-essential", "gfortran", "libreadline-dev", "libx11-dev", "libxt-dev", "libpng-dev", "libjpeg-dev", "libtiff-dev",
+             "libcairo2-dev", "libpango1.0-dev", "libbz2-dev", "liblzma-dev", "libpcre2-dev", "libcurl4-openssl-dev", "libicu-dev",
+             "zlib1g-dev", "libblas-dev", "liblapack-dev", "tcl-dev", "tk-dev", "xvfb", "xauth", "curl", "libssl-dev",
+             "texlive-latex-base", "texlive-latex-recommended", "texlive-latex-extra", "texlive-fonts-recommended", "texinfo")
+  expect_identical(apt("4.6.2"), today)
+  expect_identical(apt("4.1.0"), today)
+  expect_identical(apt("4.0.5"), c(today, "tzdata"))
+  expect_identical(apt("4.0.0"), c(today, "tzdata"))
+  expect_setequal(apt("3.6.3"), c(today, "tzdata", "libpcre3-dev"))
+})
+
+test_that("releases before 4.0.0 are built by the C and Fortran of their day, with Tcl and Tk where they are", {
+  configured <- function(version) {
+    got <- run_step("Build R with gcov", 0L, version)
+    expect_identical(got$status, 0L, info = got$log)
+    expect_match(got$make, "^-j4$")
+    expect_identical(got$env, "BUILD_CODE=0")
+    got$configure
+  }
+  today <- c("--enable-R-shlib", "--with-blas", "--with-lapack", "--disable-java", "CFLAGS=-g -O0 --coverage",
+             "FFLAGS=-g -O0 --coverage", "CXXFLAGS=-g -O0 --coverage", "LDFLAGS=--coverage")
+  expect_identical(configured("4.1.0"), today)
+  # From R 4.0.0 on configure takes FFLAGS for FCFLAGS by itself.
+  expect_identical(configured("4.0.5"), today)
+  fortran <- "-g -O0 --coverage -w -std=legacy -fallow-argument-mismatch"
+  expect_setequal(configured("3.6.3"), c(
+    today[c(1:4, 7:8)], "CFLAGS=-g -O0 --coverage -w -std=gnu99 -fcommon", paste0(c("FFLAGS=", "FCFLAGS="), fortran),
+    "--with-tcl-config=/usr/lib/x86_64-linux-gnu/tclConfig.sh", "--with-tk-config=/usr/lib/x86_64-linux-gnu/tkConfig.sh"))
+})
+
+test_that("a release before 4.0.0 is not built when Tcl's or Tk's settings can't be found", {
+  for (absent in c("tcl", "tk")) {
+    there <- paste0("lib/", setdiff(c("tcl", "tk"), absent), "Config.sh")
+    got <- run_step("Build R with gcov", 0L, "3.6.3", system_files = c("lib/other.sh", there))
+    expect_identical(got$status, 1L)
+    expect_match(got$log, sprintf("no %sConfig.sh under /usr/lib", absent), all = FALSE)
+    expect_length(c(got$configure, got$make), 0L)
+    # A later release finds them by itself, or is built without them, as before.
+    expect_identical(run_step("Build R with gcov", 0L, "4.0.5", system_files = there)$status, 0L)
+  }
+})
+
+#' Runs the step that puts covr in the built R, with stand-ins that install nothing: covr_for_older_r.R gives three
+#' packages, of which `failing` doesn't install, and the covr that is there after it is of version `installed`.
+covr_step <- function(version, failing = "none", installed = "4.1.0") {
+  install <- sprintf('mkdir -p "$COVR_LIB/covr"; printf "Package: covr\\nVersion: %s\\nBuilt: R 4.0.5; ; ; unix\\n" > "$COVR_LIB/covr/DESCRIPTION"',
+                     installed)
+  run_step("covr in the built R", 0L, version, list(
+    "bin/Rscript" = c('echo "image: $*" >> "$ROOT/calls.txt"', 'mkdir -p "$4"', 'printf "%s\\n" cli withr covr > "$4/order.txt"'),
+    "build/bin/R" = c('echo "built: $*, R_LIBS=$R_LIBS" >> "$ROOT/calls.txt"', "seq -f 'line %g of the log' 40", "cat > /dev/null",
+                      sprintf('if [[ "$*" == */%s ]]; then exit 1; fi', failing), sprintf('if [[ "$*" == */covr ]]; then %s; fi', install)),
+    "build/bin/Rscript" = c('if [[ "$*" == *install.packages* ]]; then', '  echo "built: install.packages" >> "$ROOT/calls.txt"',
+                            paste0("  ", install), "  exit 0", "fi",
+                            # Before R 3.6.0, -e takes one line, and its shell may read a backslash for itself.
+                            'for a in "$@"; do if [[ "$a" == *$\'\\n\'* || "$a" == *\\\\* ]]; then echo "more than one line: $a"; exit 1; fi; done',
+                            sprintf('exec "%s" "$@"', file.path(R.home("bin"), "Rscript")))))
+}
+
+test_that("before R 4.1.0 covr is made for the release and installed after what it needs, one by one", {
+  got <- covr_step("4.0.5")
+  expect_identical(got$status, 0L, info = got$log)
+  install <- "built: CMD INSTALL --no-docs --no-multiarch --library=/covr-lib /covr-source/%s, R_LIBS=/covr-lib"
+  expect_identical(got$calls, c("image: scripts/covr_for_older_r.R 4.0.5 4.1.0 /covr-source", sprintf(install, c("cli", "withr", "covr"))))
+  expect_match(tail(got$log, 1), "^covr 4.1.0 in R ")
+})
+
+test_that("a package that doesn't install stops the step, which shows the end of its log", {
+  got <- covr_step("3.0.0", failing = "withr")
+  expect_identical(got$status, 1L)
+  expect_length(grep("CMD INSTALL", got$calls), 2L)
+  expect_match(got$log, "withr did not install in R 3.0.0", all = FALSE)
+  expect_identical(grep("of the log", got$log, value = TRUE), sprintf("line %d of the log", 11:40))
+})
+
+test_that("from R 4.1.0 on covr is installed from the snapshot, as before", {
+  for (version in c("4.1.0", "4.6.2")) {
+    got <- covr_step(version)
+    expect_identical(got$status, 0L, info = got$log)
+    expect_identical(got$calls, "built: install.packages")
+    expect_match(tail(got$log, 1), "^covr 4.1.0 in R ")
+  }
+  step <- paste(workflow_step("covr in the built R"), collapse = "\n")
+  expect_match(step, 'install.packages("covr", lib = Sys.getenv("COVR_LIB"), repos = ppm_url(PPM_SNAPSHOT))', fixed = TRUE)
+})
+
+test_that("a covr of another version than the rows will name stops the step, in every release", {
+  for (version in c("3.0.0", "4.0.5", "4.1.0", "4.6.2")) {
+    got <- covr_step(version, installed = "4.0.9")
+    expect_identical(got$status, 1L, info = version)
+    expect_match(got$log, "covr 4.0.9 is installed, not 4.1.0", all = FALSE)
+  }
+})
+
+#' Runs scripts/instrument_base_r.R with a stand-in for covr whose instrument_base_r() has `body`. Gives its exit
+#' status and output, and what it saved.
+instrument <- function(body) {
+  root <- withr::local_tempdir()
+  dir.create(file.path(root, "covr/R"), recursive = TRUE)
+  writeLines(c("Package: covr", "Version: 4.1.0", "Title: X", "Description: X.", "Author: X", "Maintainer: X <x@example.org>", "License: MIT"),
+             file.path(root, "covr/DESCRIPTION"))
+  writeLines("export(instrument_base_r)", file.path(root, "covr/NAMESPACE"))
+  writeLines(c("instrument_base_r <- function(source_dir, lib, trace_dir, cores) {", body, "}"), file.path(root, "covr/R/covr.R"))
+  dir.create(file.path(root, "lib"))
+  run <- function(command, args) suppressWarnings(system2(file.path(R.home("bin"), command), args, stdout = TRUE, stderr = TRUE,
+                                                          env = paste0("R_LIBS=", file.path(root, "lib"))))
+  run("R", c("CMD", "INSTALL", "--no-docs", paste0("--library=", file.path(root, "lib")), file.path(root, "covr")))
+  info <- file.path(root, "info.rds")
+  log <- run("Rscript", c("--vanilla", test_path("..", "..", "scripts", "instrument_base_r.R"), "/src", "/build", "/traces", info))
+  list(status = c(attr(log, "status"), 0L)[1], log = as.character(log), info = if (file.exists(info)) readRDS(info))
+}
+
+test_that("the packages are instrumented by a file of one expression, and its exit code says how it went", {
+  got <- instrument('warning("a warning"); list(packages = c("base", "stats"), given = list(source_dir, lib, trace_dir, cores))')
+  expect_identical(got$status, 0L)
+  expect_identical(got$info$given, list("/src", "/build/library", "/traces", 4L))
+  expect_match(got$log, "^instrumented: base stats", all = FALSE)
+  expect_match(got$log, "a warning", all = FALSE)
+  got <- instrument('stop("it went wrong")')
+  expect_identical(got$status, 1L)
+  expect_match(got$log, "it went wrong", all = FALSE)
+  expect_null(got$info)
+  # Up to R 3.1, R loses its place in a file when a forked process ends, so there is nothing to read after it.
+  code <- parse(test_path("..", "..", "scripts", "instrument_base_r.R"))
+  expect_length(code, 1L)
+  expect_identical(code[[1]][[1]], as.name("{"))
+  expect_identical(code[[1]][[length(code[[1]])]], quote(quit(status = 0)))
+  expect_identical(run_step("Instrument the base packages", 0L)$calls, "scripts/instrument_base_r.R /src /build /traces /info.rds")
+})
+
+test_that("before R 4.1.0 the tests run in Vienna's time zone, and later ones in the container's, as before", {
+  tz <- function(version) run_step("R's tests", 0L, version)$tz
+  for (version in c("3.0.0", "4.0.5")) expect_identical(tz(version), "Europe/Vienna", info = version)
+  for (version in c("4.1.0", "4.6.2")) expect_identical(tz(version), "unset", info = version)
+})
+
+test_that("the tests of a release before 4.1.0 don't run without the time zone's file", {
+  got <- run_step("R's tests", 0L, "4.0.5", system_files = "share/zoneinfo/UTC")
+  expect_identical(got$status, 1L)
+  expect_match(got$log, "no /usr/share/zoneinfo/Europe/Vienna", all = FALSE)
+  expect_length(c(got$make, got$env), 0L)
+  expect_identical(run_step("R's tests", 0L, "4.1.0", system_files = "share/zoneinfo/UTC")$status, 0L)
 })
