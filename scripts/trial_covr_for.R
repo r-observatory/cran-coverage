@@ -14,6 +14,8 @@ order <- character(); from <- character()
 # covr writes its messages with cli, and asks rlang two things. Neither runs in R before 3.2.0, so there small packages
 # of the same name have the functions covr calls.
 if (r < "3.2.0") {
+  # covr uses digest for packages and reports, not for R itself, and its C code does not load in R 3.0.
+  if (r < "3.1.0") later <- function() stand_in("digest", "0.6.15", "digest <- function(...) stop(\"digest is a stand-in\")") else later <- function() NULL
   stand_in <- function(pkg, version, code) { d <- file.path(to, pkg); dir.create(file.path(d, "R"), recursive = TRUE)
     writeLines(c(paste("Package:", pkg), paste("Version:", version), "Title: Stand-In", "Description: Stand-in.", "Author: x",
                  "Maintainer: x <x@example.org>", "License: GPL-2", "Depends: R (>= 3.0.0)"), file.path(d, "DESCRIPTION"))
@@ -25,6 +27,7 @@ if (r < "3.2.0") {
     "make_ansi_style <- function(...) function(...) paste0(...)"))
   stand_in("rlang", "0.3.4", c("is_interactive <- function() interactive()",
     "check_installed <- function(pkg, ...) if (!requireNamespace(pkg, quietly = TRUE)) stop(pkg, \" is not installed\")"))
+  later()
 }
 take <- function(pkg) {
   if (pkg %in% order) return(invisible())
@@ -53,6 +56,7 @@ x[, "Imports"] <- "cli, digest, grDevices, jsonlite, rex, rlang, stats, sys, uti
 x <- x[, setdiff(colnames(x), c("Suggests", "VignetteBuilder", "MD5sum", "Collate")), drop = FALSE]; write.dcf(x, d, keep.white = "Authors@R")
 unlink(file.path(to, "covr", c("vignettes", "build", "tests", "MD5")), recursive = TRUE)
 writeLines(c("# What covr takes from base that older releases of R don't have.",
+  'if (getRversion() < "4.0.0") unlink <- function(x, recursive = FALSE, force = FALSE, expand = TRUE) base::unlink(x, recursive, force)',
   'if (getRversion() < "3.5.0") isFALSE <- function(x) is.logical(x) && length(x) == 1L && !is.na(x) && !x',
   'if (getRversion() < "3.3.0") { startsWith <- function(x, prefix) substring(x, 1L, nchar(prefix)) == prefix',
   '  endsWith <- function(x, suffix) substring(x, nchar(x) - nchar(suffix) + 1L, nchar(x)) == suffix }',

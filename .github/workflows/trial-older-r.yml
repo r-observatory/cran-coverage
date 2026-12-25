@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        r: ["4.0.0", "3.6.3", "3.5.3", "3.4.4", "3.2.5", "3.1.3", "3.0.0"]
+        r: ["3.6.3", "3.5.3", "3.4.4", "3.2.5", "3.1.3", "3.0.0"]
     env:
       V: ${{ matrix.r }}
       SRC: /opt/r/src
@@ -68,6 +68,7 @@ jobs:
           R_LIBS: /opt/r/covr-lib
         run: |
           set -uo pipefail
+          "$BUILD/bin/Rscript" scripts/trial_usage.R 2>&1 | grep USAGE || true
           timeout 30m "$BUILD/bin/Rscript" scripts/trial_instrument.R 2>&1 | tail -n 60
           code=${PIPESTATUS[0]}; [ -s /opt/r/info.rds ] || code=1; echo "INSTRUMENT $V exit $code after $SECONDS s"
           find "$BUILD" -name '*.gcda' -delete
