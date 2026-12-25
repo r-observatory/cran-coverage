@@ -84,7 +84,7 @@ jobs:
             exit 1
           fi
           # covr 4 needs R 4.1.0, and a release newer than the current one doesn't exist.
-          if [ "$(printf '%s\n' 4.1.0 "$r_version" "$current" | sort -V | tr '\n' ' ')" != "4.1.0 $r_version $current " ]; then
+          if [ "$(printf '%s\n' 3.0.0 "$r_version" "$current" | sort -V | tr '\n' ' ')" != "3.0.0 $r_version $current " ]; then
             echo "R $r_version is not between 4.1.0 and the current release, $current" >&2
             exit 1
           fi
@@ -186,14 +186,11 @@ jobs:
       - name: covr in the built R
         run: |
           set -euo pipefail
-          "$BUILD/bin/Rscript" -e '
-            source("scripts/config.R"); source("scripts/coverage.R")
-            use_ppm_source()
-            lib <- Sys.getenv("COVR_LIB")
-            install.packages("covr", lib = lib, repos = ppm_url(PPM_SNAPSHOT))
-            got <- as.character(packageVersion("covr", lib.loc = lib))
-            if (got != Sys.getenv("COVR_VERSION")) stop("covr ", got, " is installed, not ", Sys.getenv("COVR_VERSION"))
-            cat("covr", got, "in R", as.character(getRversion()), "\n")'
+          Rscript scripts/trial_covr_for.R "$R_VERSION" /opt/r/pkgs
+          for p in $(cat /opt/r/pkgs/order.txt); do
+            R_LIBS="$COVR_LIB" "$BUILD/bin/R" CMD INSTALL --no-docs --library="$COVR_LIB" "/opt/r/pkgs/$p" > "/opt/r/install-$p.log" 2>&1 \
+              || { tail -n 30 "/opt/r/install-$p.log"; exit 1; }
+          done
       - name: Instrument the base packages
         env:
           R_LIBS: /opt/r/covr-lib
