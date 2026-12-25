@@ -1,18 +1,100 @@
 # cran-coverage
 
-Latest-version test coverage for CRAN packages, computed with covr in a fixed
-deterministic environment and published as a rolling database plus raw covr
-object tarballs.
+How much of each CRAN package's code its own tests run, measured with
+[covr](https://covr.r-lib.org) in a fixed environment. The newest release of
+every package is measured, and releases measured earlier stay. R's own packages
+are measured too. The figures are in one SQLite database, `cran-coverage.db`
+(about 180 MB, not compressed), on the rolling `current` release; the raw covr
+objects are on a release of their own.
+
+## Get the data
+
+```sh
+gh release download current --repo r-observatory/cran-coverage --pattern cran-coverage.db
+```
+
+```r
+options(timeout = 600)  # R stops a download after 60 seconds otherwise
+download.file(
+  "https://github.com/r-observatory/cran-coverage/releases/download/current/cran-coverage.db",
+  "cran-coverage.db", mode = "wb"
+)
+library(DBI)
+con <- dbConnect(RSQLite::SQLite(), "cran-coverage.db")
+
+# Every measured release of one package
+dbGetQuery(con, "
+  SELECT version, covr_status, line_pct, covr_version, r_version
+  FROM coverage_summary
+  WHERE package = 'jsonlite'
+")
+
+# Its functions the tests never reach
+dbGetQuery(con, "
+  SELECT version, file, label, lines_total
+  FROM coverage_function
+  WHERE package = 'jsonlite' AND lines_covered = 0
+  ORDER BY lines_total DESC
+")
+dbDisconnect(con)
+```
+
+```python
+import sqlite3
+import urllib.request
+
+urllib.request.urlretrieve(
+    "https://github.com/r-observatory/cran-coverage/releases/download/current/cran-coverage.db",
+    "cran-coverage.db",
+)
+con = sqlite3.connect("cran-coverage.db")
+print(con.execute(
+    "SELECT covr_status, COUNT(*) FROM coverage_summary GROUP BY covr_status"
+).fetchall())
+con.close()
+```
+
+For CRAN's data together with the other R Observatory sources, use
+[r-observatory/data](https://github.com/r-observatory/data) or the site,
+[observe.rstats.dev](https://observe.rstats.dev).
 
 ## What it stores
 
-- `coverage_summary` - one row per package/version: line and expression
+- `coverage_summary` - one row per package and version: line and expression
   coverage, by-type coverage (tests/examples/vignettes), compiled-code
-  coverage, the environment fingerprint, and the run status.
-- `coverage_file`, `coverage_function` - per-file and per-function coverage,
-  the latter joinable to the analyzer function records on (file, label).
-- Raw covr objects, bundled by package first letter as `covr-raw-*.tar.gz`
-  assets of the `internal-covr4` release.
+  coverage, the environment fingerprint, and the run status. Key `package`,
+  `version`.
+- `coverage_file` - one row per file: `package`, `version`, `file`.
+- `coverage_function` - one row per function, joinable to the analyzer's
+  function records on (`file`, `label`): `package`, `version`, `file`, `label`.
+- Raw covr objects, bundled by runner and package first letter as
+  `covr-raw-s<runner>-<letter>.tar.gz` assets of the `internal-covr4` release.
+
+The keys are what a row stands for; the tables declare none.
+
+## What to know before you use it
+
+- `line_pct` of a CRAN package is the share its tests ran, the same figure as
+  `coverage_tests_pct`. Examples and vignettes have columns of their own.
+- Look at `covr_status` first. `no_tests` (about 14,000 rows) has no figure, and
+  neither do `build_fail`, `covr_error` and `timeout`. Those are NULL, not 0, so an
+  average leaves them out without saying so. `test_error` means a test failed, and
+  the figure covers what ran.
+- `tests_passed` is 0 for every row that is not `ok`, a package without tests
+  included.
+- A package can have more than one version here. For CRAN as it is now, join on the
+  package and its current version.
+- Rows with `catalogue` set to `r` are R's own packages, once per release of R. Leave
+  them out when you count CRAN.
+
+## Updates
+
+A run starts every 6 hours, at 00:00, 06:00, 12:00 and 18:00 UTC, measures what is
+new on CRAN and replaces `cran-coverage.db` when it ends, after a few minutes on
+most days and up to about 5 hours when there is a lot to measure. To see how fresh
+the data is, read `generated_at` in
+[manifest.json](https://github.com/r-observatory/cran-coverage/releases/download/current/manifest.json),
+which also lists the rows per table and the size and sha256 of the database.
 
 ## covr 3 and covr 4
 
