@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        r: ["3.1.0", "3.0.3", "3.0.0"]
+        r: ["3.0.3"]
     env:
       V: ${{ matrix.r }}
       SRC: /opt/r/src
@@ -75,6 +75,15 @@ jobs:
           find "$BUILD" -name '*.gcda' -delete
           echo 'cat("starts:", R.version.string, "\n"); print(summary(lm(dist ~ speed, cars))$r.squared)' | "$BUILD/bin/R" --no-save --quiet 2>&1 | tail -4
           exit "$code"
+      - name: What stops the counts from being saved
+        env:
+          R_LIBS: /opt/r/covr-lib
+        run: |
+          set +e
+          "$BUILD/bin/Rscript" scripts/trial_save.R 2>&1
+          COVR_TRACE_DIR="$TRACES/exit" "$BUILD/bin/Rscript" -e 'x <- stats::median(c(1, 5, 9))'
+          echo "SAVE at the end of a process: $(ls -A "$TRACES/exit" 2>&1 | head -3 | tr '\n' ' ')"
+          exit 0
       - name: R's examples
         env:
           R_LIBS: /opt/r/covr-lib
