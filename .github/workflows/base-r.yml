@@ -141,7 +141,7 @@ jobs:
           export DEBIAN_FRONTEND=noninteractive
           apt-get install -y --no-install-recommends build-essential gfortran libreadline-dev libx11-dev libxt-dev \
             libpng-dev libjpeg-dev libtiff-dev libcairo2-dev libpango1.0-dev libbz2-dev liblzma-dev libpcre2-dev \
-            libcurl4-openssl-dev libicu-dev zlib1g-dev libblas-dev liblapack-dev tcl-dev tk-dev xvfb xauth \
+            libcurl4-openssl-dev libicu-dev zlib1g-dev libblas-dev liblapack-dev tcl-dev tk-dev xvfb xauth tzdata \
             curl libssl-dev \
             texlive-latex-base texlive-latex-recommended texlive-latex-extra texlive-fonts-recommended texinfo
           Rscript -e '
@@ -247,6 +247,8 @@ jobs:
           for t in $devel; do goals+=("test-$t"); done
           goals+=(check-recommended)
           echo "make -k ${goals[*]}"
+          # Up to R 4.0.5, reg-tests-1d.R stops early where the time zone is UTC, as it is here. R 4.1.0's names Vienna.
+          if [ "$(printf '%s\n' 4.1.0 "$R_VERSION" | sort -V | head -n 1)" != 4.1.0 ]; then export TZ=Europe/Vienna; ls "/usr/share/zoneinfo/$TZ"; fi
           # R's makefiles run each check by the command in R3 up to R 4.3, and by RCHK from 4.4 on.
           check='R_LIBS_USER=NULL $(top_builddir)/bin/R CMD check --no-examples --no-manual --no-stop-on-test-error'
           (cd "$BUILD/tests" && COVR_TRACE_DIR="$TRACES/tests" TEST_MC_CORES=4 timeout 200m xvfb-run -a \
