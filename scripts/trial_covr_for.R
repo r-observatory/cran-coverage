@@ -73,6 +73,17 @@ writeLines(c("# What covr takes from base that older releases of R don't have.",
   'if (getRversion() < "3.1.0") anyNA <- function(x, recursive = FALSE) any(is.na(x))'), file.path(to, "covr", "R", "aaa-older-r.R"))
 if (r < "3.2.0") { f <- file.path(to, "covr", "R", "base_r.R"); l <- readLines(f)
   l <- sub("if (!dir.exists(dir)) dir.create", "if (!file.exists(dir)) dir.create", l, fixed = TRUE); writeLines(l, f) }
+# Before R 3.1.0, list() and mget() copy the functions put in them, and covr changes functions in place: its record of a
+# function is an environment there, and the addresses are asked of the functions themselves.
+if (r < "3.1.0") {
+  change <- function(file, from, to_) { f <- file.path(to, "covr", "R", file); l <- paste(readLines(f), collapse = "\n")
+    stopifnot(length(gregexpr(from, l, fixed = TRUE)[[1L]]) == 1L, grepl(from, l, fixed = TRUE)); writeLines(sub(from, to_, l, fixed = TRUE), f) }
+  change("replace.R", "    list(\n      env = env,", "    record(\n      env = env,")
+  change("base_r.R", "vcapply(mget(names[skip], envir = env), address)", "vcapply(names[skip], function(name) address(env[[name]]))")
+  cat("record <- function(env, name, orig_value, target_value, new_value) {",
+      "  force(env); force(name); force(orig_value); force(target_value); force(new_value); environment()", "}",
+      file = file.path(to, "covr", "R", "aaa-older-r.R"), sep = "\n", append = TRUE)
+}
 # The loader script of base has other words where it reads an environment, up to R 4.0.0 at least.
 f <- file.path(to, "covr", "R", "base_r.R"); l <- readLines(f); i <- grep('key_line <- grep("key <- env[[n]]", lines, fixed = TRUE)', l, fixed = TRUE)
 stopifnot(length(i) == 1L)
