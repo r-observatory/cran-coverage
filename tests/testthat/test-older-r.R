@@ -104,7 +104,7 @@ test_that("the run in the R that is measured has the stand-ins before the other 
 })
 
 test_that("the scripts that the measured R reads have no syntax that R 3.0.0 can't read", {
-  for (file in c("older_r.R", "base_r_run.R", "config.R", "coverage.R", "base_r.R")) {
+  for (file in c("older_r.R", "instrument_base_r.R", "base_r_run.R", "config.R", "coverage.R", "base_r.R")) {
     d <- utils::getParseData(parse(file.path(scripts, file), keep.source = TRUE, encoding = "UTF-8"))
     # The pipe, \(x) and raw strings.
     newer <- d$token %in% c("PIPE", "PLACEHOLDER", "'\\\\'") | (d$token == "STR_CONST" & grepl("^[rR][\"']", d$text))
