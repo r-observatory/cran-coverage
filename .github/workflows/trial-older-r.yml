@@ -1,0 +1,98 @@
+name: Trial, older releases of R
+# Not for main. Builds releases of R before 4.1.0 with gcov, puts a covr into them that asks for less, instruments R's
+# packages and runs R's examples, to see what stops. It publishes nothing.
+on:
+  push:
+    branches: [trial-older-r]
+permissions:
+  contents: read
+jobs:
+  trial:
+    runs-on: ubuntu-latest
+    container:
+      image: rocker/r2u:noble@sha256:cba79a1ae43bc489581624a88d70944e33038b7997c6d58776fc41073c275360
+      options: --memory=14g
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        r: ["4.0.5", "3.6.3", "3.5.3", "3.4.4", "3.2.5", "3.0.3"]
+    env:
+      V: ${{ matrix.r }}
+      SRC: /opt/r/src
+      BUILD: /opt/r/build
+      TRACES: /opt/r/traces
+      LIB: /opt/r/covr-lib
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Tools
+        run: |
+          set -euo pipefail
+          apt-get update -qq || true
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get install -y --no-install-recommends build-essential gfortran libreadline-dev libx11-dev libxt-dev \
+            libpng-dev libjpeg-dev libtiff-dev libcairo2-dev libpango1.0-dev libbz2-dev liblzma-dev libpcre2-dev libpcre3-dev \
+            libcurl4-openssl-dev libicu-dev zlib1g-dev libblas-dev liblapack-dev tcl-dev tk-dev xvfb xauth curl libssl-dev \
+            texlive-latex-base texlive-latex-recommended texlive-fonts-recommended texinfo autotools-dev
+          mkdir -p "$SRC" "$BUILD" "$TRACES" "$LIB" /opt/r/pkgs out
+      - name: covr for this release, and what it needs
+        run: Rscript scripts/trial_covr_for.R "$V" /opt/r/pkgs 2>&1 | tee out/covr.txt; exit "${PIPESTATUS[0]}"
+      - name: Build R with gcov
+        env:
+          R_KEEP_PKG_SOURCE: "yes"
+        run: |
+          set +e -uo pipefail
+          curl -fsSL --retry 3 -o /opt/r/R.tar.gz "https://cloud.r-project.org/src/base/R-${V%%.*}/R-$V.tar.gz" || exit 1
+          tar -xzf /opt/r/R.tar.gz -C "$SRC" --strip-components=1
+          sed -i -E 's/LIBCURL_VERSION_MAJOR > 7/LIBCURL_VERSION_MAJOR > 99/; s/LIBCURL_VERSION_MAJOR == 7 && LIBCURL_VERSION_MINOR >= [0-9]+/LIBCURL_VERSION_MAJOR >= 7/' "$SRC/configure"
+          F="-g -O0 --coverage -w"; G="$F"; case $V in 3.*) F="$F -std=gnu99 -fcommon"; G="$G -std=legacy -fallow-argument-mismatch";; esac
+          cd "$BUILD"
+          timeout 60m bash -c "\"$SRC/configure\" --enable-R-shlib --with-blas --with-lapack --disable-java CFLAGS='$F' FFLAGS='$G' FCFLAGS='$G' CXXFLAGS='-g -O0 --coverage -w' LDFLAGS=--coverage > configure.log 2>&1 && make -j4 > make.log 2>&1"
+          code=$?; echo "BUILD $V exit $code after $SECONDS s"
+          if [ "$code" -ne 0 ]; then tail -n 40 configure.log; grep -n 'Error\|error:\|undefined reference' make.log | head -20; tail -n 40 make.log; fi
+          exit "$code"
+      - name: covr in the built R
+        run: |
+          set -uo pipefail
+          for p in $(cat /opt/r/pkgs/order.txt); do
+            R_LIBS="$LIB" "$BUILD/bin/R" CMD INSTALL --no-docs --no-multiarch --library="$LIB" "/opt/r/pkgs/$p" > "out/install-$p.log" 2>&1 \
+              && echo "installed $p" || { echo "STOPPED at $p"; tail -n 30 "out/install-$p.log"; exit 1; }
+          done
+      - name: Instrument the base packages
+        env:
+          R_LIBS: /opt/r/covr-lib
+        run: |
+          set -uo pipefail
+          timeout 30m "$BUILD/bin/Rscript" -e '
+            options(warn = 1, error = quote({ traceback(2); quit(status = 1) }))
+            info <- covr::instrument_base_r(Sys.getenv("SRC"), lib = file.path(Sys.getenv("BUILD"), "library"), trace_dir = Sys.getenv("TRACES"), cores = 4L)
+            saveRDS(info, "/opt/r/info.rds"); cat("instrumented:", info$packages, "\n")
+            cat("left out:", unlist(info$excluded), "\nno srcref:", length(info$no_srcref), " not compiled:", length(info$uncompiled), "\n")' 2>&1 | tail -n 60
+          code=${PIPESTATUS[0]}; echo "INSTRUMENT $V exit $code after $SECONDS s"
+          find "$BUILD" -name '*.gcda' -delete
+          echo 'cat("starts:", R.version.string, "\n"); print(summary(lm(dist ~ speed, cars))$r.squared)' | "$BUILD/bin/R" --no-save --quiet 2>&1 | tail -4
+          exit "$code"
+      - name: R's examples
+        env:
+          R_LIBS: /opt/r/covr-lib
+        run: |
+          set +e -uo pipefail
+          (cd "$BUILD/tests" && COVR_TRACE_DIR="$TRACES/examples" TEST_MC_CORES=4 timeout 40m xvfb-run -a make -k test-Examples) > /opt/r/examples.log 2>&1
+          echo "EXAMPLES $V exit $? after $SECONDS s, $(ls "$TRACES/examples" 2>/dev/null | wc -l) traces"; tail -n 25 /opt/r/examples.log
+          timeout 30m "$BUILD/bin/Rscript" scripts/trial_figures.R "$SRC" "$BUILD" "$TRACES" 2>&1 | tee out/figures.txt | tail -n 60
+      - name: Keep the logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: trial-${{ matrix.r }}
+          path: |
+            out/
+            /opt/r/*.log
+            /opt/r/build/*.log
+          retention-days: 14
+          if-no-files-found: ignore
