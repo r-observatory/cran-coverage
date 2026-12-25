@@ -318,10 +318,6 @@ nothing here applies.
   lose nothing by it: to R CMD check parallel has one test file, `Master.R`, which
   runs the others itself and goes on after one that fails.
 
-## License
-
-The packages measured come from [CRAN](https://cran.r-project.org/). This repository is proprietary. Copyright (c) 2026 HJJB, LLC. All rights reserved; see [LICENSE](LICENSE).
-
 ## Feedback
 
 Found a bug, a wrong number, or a missing package? Report it at [r-observatory/feedback](https://github.com/r-observatory/feedback/issues/new/choose). All feedback about R Observatory, the site, the data, and the pipelines, is tracked in one place.
