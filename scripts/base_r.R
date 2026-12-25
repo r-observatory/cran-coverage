@@ -9,17 +9,17 @@
 BASE_R_SOURCE_CHANGES <- list(
   # The image has libcurl 8, which these releases refuse. They build with it once this line is changed.
   # Their downloads then don't ask for TCP keepalive, in src/modules, which is in no package's figures.
-  list(file = "configure", fixed_in = "4.3.0", times = 1L,
+  list(file = "configure", times = function(v) if ((v >= "3.2.0" && v < "3.2.2") || (v >= "3.3.0" && v < "4.3.0")) 1L else 0L,
        from = "#if LIBCURL_VERSION_MAJOR > 7\n  exit(1);\n", to = "#if LIBCURL_VERSION_MAJOR > 7\n  exit(0);\n",
        why = "it now accepts libcurl 8, as from R 4.3.0 on"),
   # The checks of R's own packages, by one rule for a single core and one for several. The workflow
   # sets R3 so that a package's tests go on after the first that fails.
-  list(file = "tests/Makefile.common", fixed_in = "4.3.3", times = 2L,
+  list(file = "tests/Makefile.common", times = function(v) if (v < "3.1.0") 1L else if (v < "4.3.3") 2L else 0L,
        from = "$(top_builddir)/bin/R CMD check --install=skip", to = "$(R3) --install=skip",
        why = "the checks of R's own packages now take their command from R3, as in R 4.3.3"),
   # stats' test of nlm(). On the image's Ubuntu one estimate is off by a little more than these releases
   # allow, and the test stops there. R 4.2.2 allows this much (r82662) and no more for any other number.
-  list(file = "src/library/stats/tests/nlm.R", fixed_in = "4.2.2", times = 1L,
+  list(file = "src/library/stats/tests/nlm.R", times = function(v) if (v >= "3.5.0" && v < "4.2.2") 1L else 0L,
        from = "est = c(2e-5,  1e-10, 1e-14)", to = "est = c(1e-4,  1e-10, 1e-14)",
        why = "stats' test of nlm() now allows 1e-4 for one estimate, as from R 4.2.2 on"))
 
@@ -31,7 +31,7 @@ base_r_prepare_source <- function(source_dir, version) {
   times <- function(n) sprintf(if (n == 1L) "%d time" else "%d times", n)
   changed <- lapply(BASE_R_SOURCE_CHANGES, function(change) {
     path <- file.path(source_dir, change$file)
-    expected <- if (numeric_version(version) < change$fixed_in) change$times else 0L
+    expected <- change$times(numeric_version(version))
     if (!file.exists(path)) {
       if (expected) stop("R ", version, "'s source has no ", change$file, call. = FALSE)
       return()

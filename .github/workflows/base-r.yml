@@ -140,7 +140,7 @@ jobs:
           apt-get update -qq || true
           export DEBIAN_FRONTEND=noninteractive
           apt-get install -y --no-install-recommends build-essential gfortran libreadline-dev libx11-dev libxt-dev \
-            libpng-dev libjpeg-dev libtiff-dev libcairo2-dev libpango1.0-dev libbz2-dev liblzma-dev libpcre2-dev \
+            libpng-dev libjpeg-dev libtiff-dev libcairo2-dev libpango1.0-dev libbz2-dev liblzma-dev libpcre2-dev libpcre3-dev \
             libcurl4-openssl-dev libicu-dev zlib1g-dev libblas-dev liblapack-dev tcl-dev tk-dev xvfb xauth tzdata \
             curl libssl-dev \
             texlive-latex-base texlive-latex-recommended texlive-latex-extra texlive-fonts-recommended texinfo
@@ -174,9 +174,16 @@ jobs:
           set +e -uo pipefail
           start=$SECONDS
           cd "$BUILD"
+          # C and Fortran as compilers read them when these releases came out, and Tcl/Tk where Ubuntu has it.
+          c="-g -O0 --coverage"; f=$c; tk=()
+          if [ "$(printf '%s\n' 4.0.0 "$R_VERSION" | sort -V | head -n 1)" != 4.0.0 ]; then
+            c="$c -w -std=gnu99 -fcommon"; f="$f -w -std=legacy -fallow-argument-mismatch"
+            tk=("--with-tcl-config=$(find /usr/lib -name tclConfig.sh | head -n 1)" "--with-tk-config=$(find /usr/lib -name tkConfig.sh | head -n 1)")
+          fi
+          export c f TK="${tk[*]}"
           timeout 40m bash -c '
-            "$SRC/configure" --enable-R-shlib --with-blas --with-lapack --disable-java \
-              CFLAGS="-g -O0 --coverage" FFLAGS="-g -O0 --coverage" CXXFLAGS="-g -O0 --coverage" LDFLAGS=--coverage \
+            "$SRC/configure" --enable-R-shlib --with-blas --with-lapack --disable-java $TK \
+              CFLAGS="$c" FFLAGS="$f" FCFLAGS="$f" CXXFLAGS="-g -O0 --coverage" LDFLAGS=--coverage \
               > configure.log 2>&1 && make -j4 > make.log 2>&1'
           code=$?
           echo "build $((SECONDS - start)) $code" >> "$STEPS"
@@ -188,7 +195,7 @@ jobs:
           set -euo pipefail
           Rscript scripts/trial_covr_for.R "$R_VERSION" /opt/r/pkgs
           for p in $(cat /opt/r/pkgs/order.txt); do
-            R_LIBS="$COVR_LIB" "$BUILD/bin/R" CMD INSTALL --no-docs --library="$COVR_LIB" "/opt/r/pkgs/$p" > "/opt/r/install-$p.log" 2>&1 \
+            R_LIBS="$COVR_LIB" "$BUILD/bin/R" CMD INSTALL --no-docs --no-multiarch --library="$COVR_LIB" "/opt/r/pkgs/$p" > "/opt/r/install-$p.log" 2>&1 \
               || { tail -n 30 "/opt/r/install-$p.log"; exit 1; }
           done
       - name: Instrument the base packages
@@ -197,11 +204,7 @@ jobs:
         run: |
           set +e -uo pipefail
           start=$SECONDS
-          timeout 30m "$BUILD/bin/Rscript" -e '
-            info <- covr::instrument_base_r(Sys.getenv("SRC"), lib = file.path(Sys.getenv("BUILD"), "library"),
-                                            trace_dir = Sys.getenv("TRACES"), cores = 4L)
-            saveRDS(info, "/opt/r/info.rds")
-            cat("instrumented:", info$packages, "\n")'
+          timeout 30m "$BUILD/bin/Rscript" scripts/instrument_base_r.R
           code=$?
           find "$BUILD" -name '*.gcda' -delete
           echo "instrument $((SECONDS - start)) $code" >> "$STEPS"
@@ -225,6 +228,11 @@ jobs:
           if [ "$code" -eq 124 ] || [ "$code" -eq 137 ]; then exit 0; fi
           start=$SECONDS
           timeout 15m "$BUILD/bin/Rscript" scripts/base_r_run.R compiled "$SRC" "$BUILD" "$TRACES/examples-compiled.rds" || exit 1
+          # Trial: the last step on the examples alone, so that what stops it shows now and not after the tests.
+          mkdir -p /opt/r/dry/out; ln -s "$TRACES/examples" /opt/r/dry/examples; ln -s "$TRACES/examples" /opt/r/dry/tests
+          ln -s "$TRACES/examples-compiled.rds" /opt/r/dry/examples-compiled.rds
+          timeout 25m "$BUILD/bin/Rscript" scripts/base_r_run.R collect "$SRC" "$BUILD" /opt/r/dry /opt/r/info.rds /opt/r/dry/out/base-r.rds || exit 1
+          Rscript -e 'x <- readRDS("/opt/r/dry/out/base-r.rds"); writeLines(x$summary_md); str(x$rows$summary); str(x$rows$func)'
           find "$BUILD" -name '*.gcda' -delete
           echo "examples-compiled $((SECONDS - start)) 0" >> "$STEPS"
       - name: R's tests
