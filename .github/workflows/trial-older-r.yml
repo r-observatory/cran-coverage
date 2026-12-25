@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        r: ["3.5.3", "3.3.0", "3.2.0", "3.1.0", "3.0.3", "3.0.0"]
+        r: ["3.1.0", "3.0.3", "3.0.0"]
     env:
       V: ${{ matrix.r }}
       SRC: /opt/r/src

@@ -79,5 +79,6 @@ stopifnot(length(i) == 1L)
 l[i] <- '  key_line <- grep("^ *key <- (env\\\\[\\\\[n\\\\]\\\\]|getFromFrame\\\\(n, env\\\\)) *$", lines)'; writeLines(l, f)
 # R 3.3.0 has the first SHALLOW_DUPLICATE_ATTRIB().
 f <- file.path(to, "covr", "src", "reassign.c"); l <- readLines(f); i <- grep("#include <Rversion.h>", l, fixed = TRUE); stopifnot(length(i) == 1L)
-writeLines(append(l, c("#if R_VERSION < R_Version(3, 3, 0)", "#define SHALLOW_DUPLICATE_ATTRIB(to, from) DUPLICATE_ATTRIB(to, from)", "#endif"), max(grep("^#include", l))), f)
+writeLines(append(l, c("#if R_VERSION < R_Version(3, 3, 0)", "#define SHALLOW_DUPLICATE_ATTRIB(to, from) DUPLICATE_ATTRIB(to, from)", "#endif",
+  "#if R_VERSION < R_Version(3, 0, 3)", "#define MARK_NOT_MUTABLE(x) SET_NAMED(x, 2)", "#endif"), max(grep("^#include", l))), f)
 writeLines(order, file.path(to, "order.txt")); writeLines(from)
