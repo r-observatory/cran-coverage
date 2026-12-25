@@ -15,7 +15,10 @@ order <- character(); from <- character()
 # of the same name have the functions covr calls.
 if (r < "3.2.0") {
   # covr uses digest for packages and reports, not for R itself, and its C code does not load in R 3.0.
-  if (r < "3.1.0") later <- function() stand_in("digest", "0.6.15", "digest <- function(...) stop(\"digest is a stand-in\")") else later <- function() NULL
+  if (r < "3.1.0") later <- function() {
+    stand_in("digest", "0.6.15", "digest <- function(...) stop(\"digest is a stand-in\")")
+    stand_in("yaml", "2.3.0", "read_yaml <- function(...) stop(\"yaml is a stand-in\")")
+  } else later <- function() NULL
   stand_in <- function(pkg, version, code) { d <- file.path(to, pkg); dir.create(file.path(d, "R"), recursive = TRUE)
     writeLines(c(paste("Package:", pkg), paste("Version:", version), "Title: Stand-In", "Description: Stand-in.", "Author: x",
                  "Maintainer: x <x@example.org>", "License: GPL-2", "Depends: R (>= 3.0.0)"), file.path(d, "DESCRIPTION"))
