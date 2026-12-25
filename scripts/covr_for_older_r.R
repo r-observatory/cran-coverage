@@ -47,9 +47,9 @@ covr_copy_url <- function(date, cran) sprintf("%s/%s/src/contrib", cran, date)
 covr_read_copies <- function(dates = CRAN_COPIES, cran = CRAN_COPIES_URL) {
   lapply(stats::setNames(nm = dates), function(date) {
     refuse <- function(...) stop("can't read the copy of CRAN of ", date, ": ", ..., call. = FALSE)
-    failed <- function(condition) refuse(conditionMessage(condition))
     index <- tryCatch(utils::available.packages(contriburl = covr_copy_url(date, cran), filters = list()),
-                      warning = failed, error = failed)
+                      warning = identity, error = identity)
+    if (inherits(index, "condition")) refuse(conditionMessage(index))
     if (!nrow(index)) refuse("it has no packages")
     index
   })
@@ -168,9 +168,8 @@ COVR_MACROS <- "#if R_VERSION < R_Version(3, 3, 0)
 "
 
 #' Changes covr's unpacked source in `dir` so that it installs and runs in R `r`, and gives what it changed as text, for
-#' the log. Each text it changes must be there just once: else this stops, names the file, and changes none. `older_r`
-#' holds the stand-ins for base R's own functions.
-covr_adapt <- function(dir, r, older_r = OLDER_R) {
+#' the log. Each text it changes must be there just once: else this stops, names the file, and changes none.
+covr_adapt <- function(dir, r) {
   r <- numeric_version(r)
   texts <- new.env()
   change <- function(file, from, to, why, ...) {
@@ -206,7 +205,7 @@ covr_adapt <- function(dir, r, older_r = OLDER_R) {
     change("src/reassign.c", "#include <stdint.h> // for uint64_t\n", paste0("#include <stdint.h> // for uint64_t\n", COVR_MACROS),
            "it has two macros that R before 3.3.0 and before 3.0.3 lacks"))
   for (file in ls(texts)) write_text(texts[[file]], file.path(dir, file))
-  file.copy(older_r, file.path(dir, "R/aaa-older-r.R"))
+  file.copy(OLDER_R, file.path(dir, "R/aaa-older-r.R"))
   # For covr's own tests and vignettes, and the checksums of the files as they were.
   unlink(file.path(dir, c("tests", "vignettes", "build", "MD5")), recursive = TRUE)
   c(did, "R/aaa-older-r.R: stand-ins for functions that base R did not have yet")

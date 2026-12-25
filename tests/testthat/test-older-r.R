@@ -201,7 +201,9 @@ test_that("the copies are read by their dates, newest first, and one that can't 
   served <- served_copies(c("2026-12-12", "2019-06-03"))
   copies <- covr_read_copies(c("2026-12-12", "2019-06-03"), served)
   expect_identical(vapply(copies, function(x) x["rex", "Version"], ""), c("2026-12-12" = "2026.1", "2019-06-03" = "2019.1"))
-  expect_error(covr_read_copies(c("2026-12-12", "2020-06-01", "2019-06-03"), served), "copy of CRAN of 2020-06-01")
+  said <- tryCatch(covr_read_copies(c("2026-12-12", "2020-06-01", "2019-06-03"), served), error = conditionMessage)
+  expect_match(said, "^can't read the copy of CRAN of 2020-06-01: ")
+  expect_length(gregexpr("can't read the copy", said, fixed = TRUE)[[1]], 1L)
   # An index that can be read but has no packages is no copy of CRAN.
   writeLines(character(), file.path(sub("file://", "", served), "2019-06-03/src/contrib/PACKAGES"))
   expect_error(covr_read_copies(c("2026-12-12", "2019-06-03"), served), "copy of CRAN of 2019-06-03")
