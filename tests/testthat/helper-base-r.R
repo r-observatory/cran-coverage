@@ -116,21 +116,25 @@ base_r_db <- function(version, summary = identity, files = NULL, functions = NUL
 }
 
 #' The three files of R's sources that base_r_prepare_source() may change, cut down to the lines around
-#' its text, in a new folder. `libcurl` is what configure does with libcurl 8, `checks` holds the
-#' command by which each of the two rules for R's own packages runs R CMD check, and `nlm` is how far
-#' stats' test of nlm() lets an estimate be off: 2e-5 before R 4.2.2.
+#' its text, in a new folder. `libcurl` is what configure does with libcurl 8, or NULL where it asks
+#' nothing of libcurl, `checks` holds the command by which each rule for R's own packages runs R CMD
+#' check, and `nlm` is how far stats' test of nlm() lets an estimate be off: 2e-5 before R 4.2.2, and
+#' NULL where there is no such test.
 fake_r_source <- function(libcurl = "exit(1);", checks = rep("$(top_builddir)/bin/R CMD check", 2), nlm = "1e-4",
                           envir = parent.frame()) {
   root <- withr::local_tempdir(.local_envir = envir)
   dir.create(file.path(root, "tests"))
   dir.create(file.path(root, "src/library/stats/tests"), recursive = TRUE)
-  writeLines(c("chkNlm(l3.10, estimate = c(1,1), # lower tolerances now, notably for fgh:",
-               "       tols = list(min = c(1e-9, 1e-20, 1e-16),",
-               sprintf("                   est = c(%s 1e-10, 1e-14),", if (nlm == "2e-5") "2e-5, " else "1e-4,"),
-               "                   grad= c(1e-3,  6e-9 , 1e-12)),"), file.path(root, "src/library/stats/tests/nlm.R"))
-  writeLines(c("#! /bin/sh", "# Andr\xe9's line, in latin1", "#ifdef LIBCURL_VERSION_MAJOR", "#if LIBCURL_VERSION_MAJOR > 7",
-               paste0("  ", libcurl), "#elif LIBCURL_VERSION_MAJOR == 7 && LIBCURL_VERSION_MINOR >= 28", "  exit(0);", "#else",
-               "  exit(1);", "#endif"), file.path(root, "configure"), useBytes = TRUE)
+  if (!is.null(nlm)) {
+    writeLines(c("chkNlm(l3.10, estimate = c(1,1), # lower tolerances now, notably for fgh:",
+                 "       tols = list(min = c(1e-9, 1e-20, 1e-16),",
+                 sprintf("                   est = c(%s 1e-10, 1e-14),", if (nlm == "2e-5") "2e-5, " else "1e-4,"),
+                 "                   grad= c(1e-3,  6e-9 , 1e-12)),"), file.path(root, "src/library/stats/tests/nlm.R"))
+  }
+  writeLines(c("#! /bin/sh", "# Andr\xe9's line, in latin1",
+               if (!is.null(libcurl)) c("#ifdef LIBCURL_VERSION_MAJOR", "#if LIBCURL_VERSION_MAJOR > 7", paste0("  ", libcurl),
+                                        "#elif LIBCURL_VERSION_MAJOR == 7 && LIBCURL_VERSION_MINOR >= 28", "  exit(0);", "#else",
+                                        "  exit(1);", "#endif")), file.path(root, "configure"), useBytes = TRUE)
   Sys.chmod(file.path(root, "configure"), "755")
   writeLines(c("test-Packages1:", paste0("\t  ", checks, " --install=skip --no-build-vignettes \\"),
                "test-Packages1-Recommended:", "\t    _R_CHECK_FORCE_SUGGESTS_=FALSE $(R3) --install=skip \\"),

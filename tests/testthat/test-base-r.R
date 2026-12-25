@@ -656,3 +656,59 @@ test_that("a file that isn't there stops the run only in a release that needs it
   expect_error(base_r_prepare_source(root, "4.3.2"), "R 4.3.2's source has no tests/Makefile.common")
   expect_identical(base_r_prepare_source(root, "4.7.0"), character())
 })
+
+#' Expects the source of R `version` to have the three texts just as often as `times` says, in the order
+#' configure, tests/Makefile.common, nlm.R: with that many each is changed, and with one more anywhere the
+#' run stops, names the file and changes none. Before R 3.2.0 configure asks nothing of libcurl, and
+#' before R 3.5.0 stats has no test of nlm().
+expect_texts <- function(version, times) {
+  files <- c("configure", "tests/Makefile.common", "src/library/stats/tests/nlm.R")
+  texts <- c("#if LIBCURL_VERSION_MAJOR > 7\n  exit(1);\n", "$(top_builddir)/bin/R CMD check --install=skip",
+             "est = c(2e-5,  1e-10, 1e-14)")
+  source <- function() fake_r_source(libcurl = if (version >= "3.2.0") sprintf("exit(%d);", times[1]),
+                                     checks = rep("$(top_builddir)/bin/R CMD check", times[2]),
+                                     nlm = if (version >= "3.5.0") c("1e-4", "2e-5")[times[3] + 1], envir = parent.frame())
+  count <- function(text, file) lengths(regmatches(file, gregexpr(text, file, fixed = TRUE, useBytes = TRUE)))
+  root <- source()
+  did <- base_r_prepare_source(root, version)
+  expect_identical(sub(": .*", "", did), files[times > 0], info = version)
+  for (i in which(file.exists(file.path(root, files)))) {
+    expect_identical(count(texts[i], rawToChar(readBin(file.path(root, files[i]), "raw", 1e5))), 0L, info = version)
+  }
+  for (i in seq_along(files)) {
+    root <- source()
+    cat(texts[i], file = file.path(root, files[i]), append = TRUE)
+    before <- tools::md5sum(list.files(root, recursive = TRUE, full.names = TRUE))
+    expect_error(base_r_prepare_source(root, version),
+                 sprintf("R %s's %s has .* %d times?, not %d", version, files[i], times[i] + 1L, times[i]))
+    expect_identical(tools::md5sum(list.files(root, recursive = TRUE, full.names = TRUE)), before, info = version)
+  }
+}
+
+# How often each text is there was counted in the sources of the releases on both sides of each change.
+test_that("up to R 3.0.3 one rule checks R's own packages, and from R 3.1.0 two", {
+  expect_texts("3.0.0", c(0L, 1L, 0L))
+  expect_texts("3.0.3", c(0L, 1L, 0L))
+  expect_texts("3.1.0", c(0L, 2L, 0L))
+})
+
+test_that("up to R 3.1.3 configure asks nothing of libcurl, and from R 3.2.0 it refuses libcurl 8", {
+  expect_texts("3.1.3", c(0L, 2L, 0L))
+  expect_texts("3.2.0", c(1L, 2L, 0L))
+})
+
+test_that("R 3.2.2 to 3.2.5 accept libcurl 8 by themselves, and R 3.2.1 doesn't", {
+  expect_texts("3.2.1", c(1L, 2L, 0L))
+  expect_texts("3.2.2", c(0L, 2L, 0L))
+})
+
+test_that("R 3.3.0 refuses libcurl 8 again, after R 3.2.5", {
+  expect_texts("3.2.5", c(0L, 2L, 0L))
+  expect_texts("3.3.0", c(1L, 2L, 0L))
+})
+
+test_that("stats' test of nlm() needs its change from R 3.5.0 on", {
+  expect_texts("3.4.4", c(1L, 2L, 0L))
+  expect_texts("3.5.0", c(1L, 2L, 1L))
+  expect_texts("4.0.5", c(1L, 2L, 1L))
+})
