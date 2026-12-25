@@ -4,7 +4,8 @@ name: Coverage of R's own packages
 # build R from its release source with gcov, install covr into it, instrument
 # the base packages, run R's examples and R's tests, then collect. Each release
 # of R has a shard of its own on the internal release, with one row per package,
-# and update.yml's merge folds them in after CRAN's.
+# and update.yml's merge folds them in after CRAN's. What a release before 4.1.0
+# needs besides is asked for with older_than, from scripts/r_versions.sh.
 # See "Coverage of R's own packages" in README.md.
 on:
   workflow_dispatch:
@@ -22,7 +23,7 @@ on:
         type: string
         default: ""
       r_version:
-        description: "Measure this release of R, 4.1.0 or later, e.g. 4.5.3. Empty: the current one. With from_run, the artifact says which it is."
+        description: "Measure this release of R, 3.0.0 or later, e.g. 4.5.3. Empty: the current one. With from_run, the artifact says which it is."
         type: string
         default: ""
   schedule:
@@ -83,9 +84,10 @@ jobs:
             echo "could not read R's release ('$r_version') or covr's version ('$covr_version')" >&2
             exit 1
           fi
-          # covr 4 needs R 4.1.0, and a release newer than the current one doesn't exist.
-          if [ "$(printf '%s\n' 4.1.0 "$r_version" "$current" | sort -V | tr '\n' ' ')" != "4.1.0 $r_version $current " ]; then
-            echo "R $r_version is not between 4.1.0 and the current release, $current" >&2
+          # No release before 3.0.0 has been tried, and one newer than the current one doesn't exist.
+          source scripts/r_versions.sh
+          if R_VERSION=$r_version older_than 3.0.0 || R_VERSION=$current older_than "$r_version"; then
+            echo "R $r_version is not between 3.0.0 and the current release, $current" >&2
             exit 1
           fi
           # Each release of R has a shard of its own, so what is known of one says nothing of another.
@@ -133,17 +135,22 @@ jobs:
         with:
           persist-credentials: false
       # LaTeX is for R's own tests: one of tools and one of utils make a PDF, and fail without it.
+      # R before 4.0.0 is built with the first PCRE. For tzdata see the step of R's tests.
       - name: Tools to build R, and the image R's packages for the shard
         run: |
           set -euo pipefail
+          source scripts/r_versions.sh
           echo "runner: $(nproc) cores, $(free -h 2>/dev/null | awk '/^Mem/{print $2}') RAM, $(df -h / | awk 'NR == 2 {print $4}') free"
           apt-get update -qq || true
           export DEBIAN_FRONTEND=noninteractive
-          apt-get install -y --no-install-recommends build-essential gfortran libreadline-dev libx11-dev libxt-dev \
-            libpng-dev libjpeg-dev libtiff-dev libcairo2-dev libpango1.0-dev libbz2-dev liblzma-dev libpcre2-dev \
-            libcurl4-openssl-dev libicu-dev zlib1g-dev libblas-dev liblapack-dev tcl-dev tk-dev xvfb xauth \
-            curl libssl-dev \
-            texlive-latex-base texlive-latex-recommended texlive-latex-extra texlive-fonts-recommended texinfo
+          tools=(build-essential gfortran libreadline-dev libx11-dev libxt-dev
+            libpng-dev libjpeg-dev libtiff-dev libcairo2-dev libpango1.0-dev libbz2-dev liblzma-dev libpcre2-dev
+            libcurl4-openssl-dev libicu-dev zlib1g-dev libblas-dev liblapack-dev tcl-dev tk-dev xvfb xauth
+            curl libssl-dev
+            texlive-latex-base texlive-latex-recommended texlive-latex-extra texlive-fonts-recommended texinfo)
+          if older_than 4.1.0; then tools+=(tzdata); fi
+          if older_than 4.0.0; then tools+=(libpcre3-dev); fi
+          apt-get install -y --no-install-recommends "${tools[@]}"
           Rscript -e '
             source("scripts/config.R"); source("scripts/coverage.R")
             use_ppm_source()
@@ -159,7 +166,7 @@ jobs:
             "https://cloud.r-project.org/src/base/R-${R_VERSION%%.*}/R-${R_VERSION}.tar.gz"
           tar -xzf /opt/r/download/R.tar.gz -C "$SRC" --strip-components=1
           rm -rf /opt/r/download
-          # Releases before 4.3.3 need two to four lines changed, in files that hold no measured code.
+          # Releases before 4.3.3 need one to four lines changed, in files that hold no measured code.
           Rscript -e '
             source("scripts/config.R"); source("scripts/base_r.R")
             version <- Sys.getenv("R_VERSION")
@@ -171,13 +178,32 @@ jobs:
         env:
           R_KEEP_PKG_SOURCE: "yes"
         run: |
+          source scripts/r_versions.sh
           set +e -uo pipefail
           start=$SECONDS
+          cflags="-g -O0 --coverage"
+          fflags=$cflags
+          options=(--enable-R-shlib --with-blas --with-lapack --disable-java)
+          if older_than 4.0.0; then
+            # C and Fortran as compilers read them when these releases came out: today's stop at their code.
+            cflags+=" -w -std=gnu99 -fcommon"
+            fflags+=" -w -std=legacy -fallow-argument-mismatch"
+            # From R 3.6.0 on configure takes FCFLAGS from FFLAGS by itself. Up to 3.6.0 it looks for Tcl's and Tk's
+            # settings in /usr/lib64, where Ubuntu has none, and leaves out tcltk. Both do no harm in later releases.
+            options+=(FCFLAGS="$fflags")
+            for name in tcl tk; do
+              settings=$(find /usr/lib -name "${name}Config.sh" -print -quit)
+              if [ -z "$settings" ]; then
+                echo "no ${name}Config.sh under /usr/lib, and R $R_VERSION has no tcltk without it" >&2
+                exit 1
+              fi
+              options+=("--with-$name-config=$settings")
+            done
+          fi
+          options+=(CFLAGS="$cflags" FFLAGS="$fflags" CXXFLAGS="-g -O0 --coverage" LDFLAGS=--coverage)
           cd "$BUILD"
           timeout 40m bash -c '
-            "$SRC/configure" --enable-R-shlib --with-blas --with-lapack --disable-java \
-              CFLAGS="-g -O0 --coverage" FFLAGS="-g -O0 --coverage" CXXFLAGS="-g -O0 --coverage" LDFLAGS=--coverage \
-              > configure.log 2>&1 && make -j4 > make.log 2>&1'
+            "$SRC/configure" "$@" > configure.log 2>&1 && make -j4 > make.log 2>&1' build "${options[@]}"
           code=$?
           echo "build $((SECONDS - start)) $code" >> "$STEPS"
           echo "BUILD_CODE=$code" >> "$GITHUB_ENV"
@@ -186,25 +212,38 @@ jobs:
       - name: covr in the built R
         run: |
           set -euo pipefail
-          "$BUILD/bin/Rscript" -e '
-            source("scripts/config.R"); source("scripts/coverage.R")
-            use_ppm_source()
-            lib <- Sys.getenv("COVR_LIB")
-            install.packages("covr", lib = lib, repos = ppm_url(PPM_SNAPSHOT))
-            got <- as.character(packageVersion("covr", lib.loc = lib))
-            if (got != Sys.getenv("COVR_VERSION")) stop("covr ", got, " is installed, not ", Sys.getenv("COVR_VERSION"))
-            cat("covr", got, "in R", as.character(getRversion()), "\n")'
+          source scripts/r_versions.sh
+          if older_than 4.1.0; then
+            # covr asks for R 4.1.0. The image's R writes its source, adapted to this release, and the sources of what
+            # it needs, in versions that run here.
+            Rscript scripts/covr_for_older_r.R "$R_VERSION" "$COVR_VERSION" /opt/r/covr-source
+            while read -r package; do
+              log=/opt/r/install-$package.log
+              if ! R_LIBS=$COVR_LIB "$BUILD/bin/R" CMD INSTALL --no-docs --no-multiarch --library="$COVR_LIB" \
+                "/opt/r/covr-source/$package" > "$log" 2>&1 < /dev/null; then
+                echo "$package did not install in R $R_VERSION:" >&2
+                tail -n 30 "$log" >&2
+                exit 1
+              fi
+            done < /opt/r/covr-source/order.txt
+          else
+            "$BUILD/bin/Rscript" -e '
+              source("scripts/config.R"); source("scripts/coverage.R")
+              use_ppm_source()
+              install.packages("covr", lib = Sys.getenv("COVR_LIB"), repos = ppm_url(PPM_SNAPSHOT))'
+          fi
+          # Before R 3.6.0 each -e takes one line only, and sh may read a backslash in it.
+          "$BUILD/bin/Rscript" \
+            -e 'got <- as.character(packageVersion("covr", lib.loc = Sys.getenv("COVR_LIB")))' \
+            -e 'if (got != Sys.getenv("COVR_VERSION")) stop("covr ", got, " is installed, not ", Sys.getenv("COVR_VERSION"))' \
+            -e 'writeLines(paste("covr", got, "in R", getRversion()))'
       - name: Instrument the base packages
         env:
           R_LIBS: /opt/r/covr-lib
         run: |
           set +e -uo pipefail
           start=$SECONDS
-          timeout 30m "$BUILD/bin/Rscript" -e '
-            info <- covr::instrument_base_r(Sys.getenv("SRC"), lib = file.path(Sys.getenv("BUILD"), "library"),
-                                            trace_dir = Sys.getenv("TRACES"), cores = 4L)
-            saveRDS(info, "/opt/r/info.rds")
-            cat("instrumented:", info$packages, "\n")'
+          timeout 30m "$BUILD/bin/Rscript" scripts/instrument_base_r.R "$SRC" "$BUILD" "$TRACES" /opt/r/info.rds
           code=$?
           find "$BUILD" -name '*.gcda' -delete
           echo "instrument $((SECONDS - start)) $code" >> "$STEPS"
@@ -237,8 +276,18 @@ jobs:
           # R's default asks for the inconsolata font, half a gigabyte of texlive-fonts-extra.
           R_RD4PDF: times,hyper
         run: |
+          source scripts/r_versions.sh
           set +e -uo pipefail
           start=$SECONDS
+          # Where the time zone is UTC, as it is here, one test stops all of reg-tests-1d.R, and what comes after it
+          # would count as code no test ran. From R 4.1.0 on that test names Vienna's zone itself.
+          if older_than 4.1.0; then
+            if [ ! -e /usr/share/zoneinfo/Europe/Vienna ]; then
+              echo "no /usr/share/zoneinfo/Europe/Vienna: R $R_VERSION's tests would run in UTC, and stop early" >&2
+              exit 1
+            fi
+            export TZ=Europe/Vienna
+          fi
           # What make check-all runs, without the examples, which the step above ran: R CMD check
           # would run them again for each package. Each group of tests is a goal of its own, as
           # check-all runs its groups in a loop that stops at the first that fails, and the last,
