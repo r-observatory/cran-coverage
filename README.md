@@ -67,10 +67,11 @@ For CRAN's data together with the other R Observatory sources, use
 - `coverage_file` - one row per file: `package`, `version`, `file`.
 - `coverage_function` - one row per function, joinable to the analyzer's
   function records on (`file`, `label`): `package`, `version`, `file`, `label`.
+- `data_dictionary` - what each table and column means.
 - Raw covr objects, bundled by runner and package first letter as
   `covr-raw-s<runner>-<letter>.tar.gz` assets of the `internal-covr4` release.
 
-The keys are what a row stands for; the tables declare none.
+The keys are what a row stands for; the three `coverage_` tables declare none.
 
 ## What to know before you use it
 

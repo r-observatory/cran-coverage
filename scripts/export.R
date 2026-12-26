@@ -647,6 +647,28 @@ cran_rows_where <- function(con) {
   if (has) "WHERE COALESCE(catalogue, '') <> 'r'" else ""
 }
 
+#' Write what each table and column means into a finished database.
+#'
+#' Needs scripts/dictionary.R. A fault in the dictionary is a warning in the
+#' run's log and never an error: the database then keeps the descriptions it
+#' had, or none.
+#'
+#' @param db_path        The merged database, before it is hashed and published.
+#' @param dictionary_csv The repository's dictionary.csv.
+#' @return Invisibly, whether data_dictionary now holds the rows of that file.
+describe_database <- function(db_path, dictionary_csv) {
+  tryCatch({
+    dictionary <- read_dictionary(dictionary_csv)
+    con <- DBI::dbConnect(RSQLite::SQLite(), db_path)
+    on.exit(DBI::dbDisconnect(con))
+    write_dictionary(con, dictionary)
+    invisible(TRUE)
+  }, error = function(e) {
+    cat("::warning::data_dictionary not written: ", conditionMessage(e), "\n", sep = "")
+    invisible(FALSE)
+  })
+}
+
 # --- manifest integrity / completeness core --------------------------------
 # Lets a downstream merge content-verify the canonical database it pulls
 # (cran-coverage.db) and confirm the expected tables/rows are present.
