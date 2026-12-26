@@ -106,6 +106,12 @@ jobs:
           # database from replacing a good shard that only failed to download.
           if [ "$PRIOR_ROWS" -eq 0 ]; then
             ASSETS_PUB=$(with_retries 6 60 gh release view "$PUBLIC_TAG" --json assets -q '.assets[].name')
+            # An earlier merge can have stopped half way. The merge job of this run
+            # puts the database back, and the next run starts from it.
+            if canonical_lost "$ASSETS_PUB"; then
+              echo "::error::'${PUBLIC_TAG}' has had a cran-coverage.db and lacks it now, and shard ${SHARD_INDEX} has no database of its own. It would measure all its packages again, so nothing was measured. The step 'Finish what an earlier run left undone' of the merge job says whether the database is back."
+              exit 1
+            fi
             if grep -qx cran-coverage.db <<<"$ASSETS_PUB"; then
               with_retries 3 30 gh release download "$PUBLIC_TAG" --pattern cran-coverage.db --dir canon --clobber
               PRIOR_ROWS=$(Rscript -e '

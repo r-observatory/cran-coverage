@@ -1,55 +1,7 @@
 # data_dictionary in the cran-coverage.db that people download. update.yml's merge step is the only
 # writer of that file: R's own packages reach it as shards too. So the step itself runs here, as
-# GitHub runs it, with a stand-in for gh whose releases are folders.
+# GitHub runs it, with stand-ins for the two releases (helper-merge-step.R).
 .dictionary_csv <- normalizePath(test_path("..", "..", "dictionary.csv"), mustWork = FALSE)
-
-#' Runs the merge step in a new folder. `shards` and `prior` are database files: what the collect legs
-#' and base-r.yml left on the internal release, and the public database as it was. `dictionary` is the
-#' dictionary.csv it finds, and `scripts` replaces scripts by lines of code. Gives the step's exit
-#' status and output, and the public database after it.
-publish_coverage <- function(shards, prior = NULL, dictionary = .dictionary_csv, scripts = list(),
-                             env = parent.frame()) {
-  root <- normalizePath(withr::local_tempdir(.local_envir = env))
-  for (d in c("bin", "scripts", "release/current", "release/internal")) {
-    dir.create(file.path(root, d), recursive = TRUE)
-  }
-  file.copy(list.files(test_path("..", "..", "scripts"), "[.]R$", full.names = TRUE), file.path(root, "scripts"))
-  for (f in names(scripts)) writeLines(scripts[[f]], file.path(root, "scripts", f))
-  if (file.exists(dictionary)) file.copy(dictionary, file.path(root, "dictionary.csv"))
-  file.copy(shards, file.path(root, sprintf("release/internal/cran-coverage-shard-%d.db", seq_along(shards))))
-  if (!is.null(prior)) file.copy(prior, file.path(root, "release/current/cran-coverage.db"))
-  writeLines(c(
-    "#!/usr/bin/env bash",
-    "dir=release/$3",
-    "case \"$2\" in",
-    "  view) for f in \"$dir\"/*; do [ -e \"$f\" ] && jq -n --arg n \"$(basename \"$f\")\" '{name: $n}'; done |",
-    "    jq -s '{assets: .}' | jq -r \"$7\" ;;",
-    "  download) mkdir -p \"$7\"; cp \"$dir\"/$5 \"$7\"/ ;;",
-    "  upload) cp \"$4\" \"$dir\"/ ;;",
-    "esac"), file.path(root, "bin", "gh"))
-  # The code of -e goes through a file, since the sh of macOS reads the backslashes in it.
-  writeLines(c("#!/usr/bin/env bash",
-               "code=$(mktemp code.XXXXXX); printf '%s\\n' \"$2\" > \"$code\"",
-               sprintf("exec '%s' \"$code\"", file.path(R.home("bin"), "Rscript"))), file.path(root, "bin", "Rscript"))
-  Sys.chmod(file.path(root, "bin", c("gh", "Rscript")), "755")
-  steps <- yaml::read_yaml(test_path("..", "..", ".github", "workflows", "update.yml"))$jobs$merge$steps
-  step <- Filter(function(s) identical(s$name, "Merge shard databases and publish the canonical database"), steps)
-  stopifnot(length(step) == 1L)
-  writeLines(step[[1]]$run, file.path(root, "step.sh"))
-  log <- withr::with_envvar(
-    c(PUBLIC_TAG = "current", INTERNAL_TAG = "internal",
-      PATH = paste(file.path(root, "bin"), Sys.getenv("PATH"), sep = ":")),
-    withr::with_dir(root, suppressWarnings(system2(
-      "bash", c("--noprofile", "--norc", "-e", "-o", "pipefail", "step.sh"), stdout = TRUE, stderr = TRUE))))
-  list(status = c(attr(log, "status"), 0L)[1], log = log, db = file.path(root, "release/current/cran-coverage.db"))
-}
-
-#' What `sql` gives in the database at `path`.
-from_db <- function(path, sql) {
-  con <- DBI::dbConnect(RSQLite::SQLite(), path)
-  on.exit(DBI::dbDisconnect(con))
-  DBI::dbGetQuery(con, sql)
-}
 
 #' A dictionary.csv that describes one table, so that a fault in the real one fails no other test.
 small_dictionary <- function(description, env = parent.frame()) {
@@ -154,11 +106,16 @@ test_that("only the step under test puts a database on the public release", {
   lines <- unlist(lapply(list.files(folder, "[.]yml$"), function(f) {
     paste(f, trimws(readLines(file.path(folder, f))))
   }))
-  up <- grep("gh release upload", lines, value = TRUE)
-  expect_identical(grep("PUBLIC_TAG|current", up, value = TRUE), c(
-    "update.yml if ! gh release upload \"$PUBLIC_TAG\" cran-coverage.db --clobber; then",
-    "update.yml if [ -f manifest.json ]; then gh release upload \"$PUBLIC_TAG\" manifest.json --clobber || true; fi"))
-  expect_true(all(grepl("PUBLIC_TAG|INTERNAL_TAG", up)))
+  up <- grep("scripts/publish.R [^#]*PUBLIC_TAG", lines, value = TRUE)
+  expect_identical(up, c(
+    # Renames what the step under test uploaded in an earlier run.
+    "update.yml run: Rscript scripts/publish.R --finish \"$PUBLIC_TAG\"",
+    "update.yml if ! Rscript scripts/publish.R . \"$PUBLIC_TAG\" cran-coverage.db; then",
+    "update.yml if [ -f manifest.json ]; then Rscript scripts/publish.R . \"$PUBLIC_TAG\" manifest.json; fi"))
+  # What goes up in the old way goes to the internal release.
+  old <- grep("gh release upload", lines, value = TRUE)
+  expect_true(all(grepl("INTERNAL_TAG", old)))
+  expect_false(any(grepl("PUBLIC_TAG|current", old)))
 })
 
 test_that("a pull request fails on a missing description: the variable that skips that test is set nowhere", {
