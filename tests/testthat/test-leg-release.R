@@ -22,8 +22,8 @@ leg <- function(code, release = list(), prior = NULL, break_gh = "", env = chara
     "if [ \"$1\" = api ]; then for f in release/*; do echo \"$(basename \"$f\") sha256:$(sha256sum < \"$f\" | cut -d' ' -f1)\"; done; exit 0; fi",
     "case \"$2\" in",
     "  view) [ $broken = 1 ] && exit 1",
-    "    for f in release/*; do [ -e \"$f\" ] && jq -n --arg n \"$(basename \"$f\")\" --argjson s \"$(wc -c < \"$f\")\" '{name: $n, size: $s}'; done | jq -s '{assets: .}' ;;",
-    "  download) f=release/$5; [ -e \"$f\" ] || exit 1",
+    "    for f in release/*; do [ -e \"$f\" ] && jq -n --arg n \"$(basename \"$f\")\" --argjson s \"$(wc -c < \"$f\")\" '{name: $n, size: $s}'; done | jq -s '{assets: .}' | jq -r \"${7:-.}\" ;;",
+    "  download) f=release/$5; [ -e \"$f\" ] || exit 1; mkdir -p \"$7\"",
     "    if [ $broken = 1 ]; then head -c 100 \"$f\" > \"$7/$5\"; else cp \"$f\" \"$7/$5\"; fi ;;",
     "  upload) shift 3; for f in \"$@\"; do [ \"$f\" = --clobber ] && continue",
     "      rm -f \"release/$(basename \"$f\")\"; [ $broken = 1 ] && [ \"$f\" = \"${@: -2:1}\" ] && exit 1; cp \"$f\" release/; done ;;",
@@ -142,4 +142,35 @@ test_that("a shard has no name before its leg says which it is", {
   got <- leg('echo "$SHARD_ASSET"', env = c(SHARD_INDEX = NA))
   expect_true(got$failed)
   expect_length(got$out, 0L)
+})
+
+# The step of collect.yml that finds what a leg starts from. A leg without a shard database takes its
+# part of the public one, and only where there never was one does it start from nothing.
+first_state <- function(release) {
+  l <- leg(workflow_script("Download this runner's prior state", "collect.yml"), release,
+           env = c(PUBLIC_TAG = "current", SHARD_COUNT = "1", SHARD_INDEX = "0"))
+  l$log <- readLines(file.path(l$root, "err.log"))
+  rows <- file.path(l$root, "out", ".prior_rows")
+  l$rows <- if (file.exists(rows)) readLines(rows) else NA_character_
+  l
+}
+
+test_that("a leg without a shard database starts from the public one", {
+  # It takes the rows of the covr that is installed.
+  public <- cov_db(sprintf("p%03d", 1:30), "1.0", as.character(utils::packageVersion("covr")))
+  expect_identical(first_state(list("cran-coverage.db" = public, "manifest.json" = "{}"))$rows, "30")
+  expect_identical(first_state(list())$rows, "0")
+})
+
+test_that("a leg without a shard database does not start from nothing while the public one is gone", {
+  for (left in list(list(), list("incoming-cran-coverage.db.0123456789abcdef.part" = "whole"))) {
+    l <- first_state(c(list("manifest.json" = "{}"), left))
+    expect_true(l$failed)
+    expect_identical(l$rows, NA_character_)
+    expect_match(c(l$out, l$log), "::error::'current' has had a cran-coverage.db and lacks it now",
+                 fixed = TRUE, all = FALSE)
+  }
+  # With a shard database of its own a leg does not need it.
+  own <- list("manifest.json" = "{}", "cran-coverage-shard-0.db" = shard_db(3))
+  expect_identical(first_state(own)$rows, "3")
 })

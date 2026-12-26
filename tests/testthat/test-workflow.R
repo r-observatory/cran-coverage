@@ -22,32 +22,34 @@ test_that("an upload that fails leaves the published database on the release and
 # The shards hold nothing of what covr 3 measured: a merge that starts without the published database
 # gives one that lacks those rows.
 test_that("a published database that is gone from the release is never replaced by the shards alone", {
-  temp <- "incoming-cran-coverage.db.part"
   for (public in list(list("manifest.json" = "{}"),
-                      stats::setNames(list("{}", "the whole database"), c("manifest.json", temp)))) {
+                      c(list("manifest.json" = "{}"), leftover("cran-coverage.db", "the whole database")))) {
     got <- publish_coverage(cov_db("a", "2.0", "4.1.0"), public = public)
     expect_identical(got$status, 1L)
     expect_setequal(got$gh$names(), names(public))
     expect_length(uploads(got$gh$calls()), 0L)
     expect_match(got$log, "::error::'current' has had a cran-coverage.db and lacks it now", fixed = TRUE, all = FALSE)
+    expect_match(got$log, "covr 3 are also in the shard databases on the 'internal' release", fixed = TRUE, all = FALSE)
   }
 })
 
-# The merge step above is the second net: the bootstrap job has put the file in place before.
-test_that("a database left under its temporary name is back before a leg or the merge reads the release", {
+# The merge step above is the second net: the step before it has put the file in place.
+test_that("a database left under its temporary name is back before the merge reads the release", {
   jobs <- yaml::read_yaml(test_path("..", "..", ".github", "workflows", "update.yml"))$jobs
-  finish <- Filter(function(s) any(grepl("--finish", s$run, fixed = TRUE)), jobs$bootstrap$steps)
-  expect_length(finish, 1L)
+  runs <- lapply(jobs, function(j) vapply(j$steps, function(s) if (is.null(s$run)) "" else s$run, ""))
   # The legs write to the internal release side by side, so only the public one gets this.
-  expect_equal(finish[[1]]$run, "Rscript scripts/publish.R --finish \"$PUBLIC_TAG\"")
-  expect_equal(jobs$collect$needs, "bootstrap")
-  # The merge runs also after a leg failed, but not when that job did.
-  expect_setequal(jobs$merge$needs, c("guard", "bootstrap", "collect"))
-  expect_match(jobs$merge[["if"]], "needs.bootstrap.result == 'success'", fixed = TRUE)
+  finish <- which(runs$merge == "Rscript scripts/publish.R --finish \"$PUBLIC_TAG\"")
+  expect_equal(finish, grep("merge_shards", runs$merge) - 1L)
+  # In a job before the collection a passing failure would cost five hours of measuring.
+  expect_false(any(grepl("publish.R", unlist(runs[names(runs) != "merge"]), fixed = TRUE)))
 
   whole <- cov_db("a", "1.0", "3.6.5")
-  gh <- local_fake_gh(list("manifest.json" = "{}", "incoming-cran-coverage.db.part" = whole))
-  expect_identical(withr::with_envvar(c(PUBLIC_TAG = "current"), run_step(finish[[1]]$name, local_checkout()))$status, 0L)
+  left <- leftover("cran-coverage.db", "")
+  names(left) <- sprintf("incoming-cran-coverage.db.%s.part", substr(file_sha256(whole), 1, 16))
+  left[[1]] <- whole
+  gh <- local_fake_gh(c(list("manifest.json" = "{}"), left))
+  step <- jobs$merge$steps[[finish]]$name
+  expect_identical(withr::with_envvar(c(PUBLIC_TAG = "current"), run_step(step, local_checkout()))$status, 0L)
   expect_setequal(gh$names(), c("cran-coverage.db", "manifest.json"))
   expect_identical(.versions(gh$path("cran-coverage.db")), "1.0")
 })

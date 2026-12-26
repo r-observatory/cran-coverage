@@ -54,6 +54,12 @@ has_prior_work() {
     'any(.assets[].name; . == $db or startswith($raw))' <<<"$1" >/dev/null
 }
 
+# canonical_lost <asset names>: has the public release had a cran-coverage.db
+# that it lacks now? The manifest goes up only after the database.
+canonical_lost() {
+  ! grep -qx cran-coverage.db <<<"$1" && grep -qx manifest.json <<<"$1"
+}
+
 # publish_db [now]: put out/cran-coverage.db on the release, at most every
 # PUBLISH_EVERY seconds unless told "now". At most that much progress can be
 # lost, and each upload is three API calls while shards of packages without

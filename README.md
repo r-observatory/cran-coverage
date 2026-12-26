@@ -127,9 +127,9 @@ inside `rocker/r2u:noble`. Each runner saves its part of the database on the
 `internal-covr4` release every ten minutes and the raw-object tarballs at the
 end of its run, and a last job merges the parts into the rolling `current`
 release. There an old file is deleted only when its replacement is whole on the
-release, under the temporary name `incoming-<file>.part` (`scripts/publish.R`).
-A run that stops before it has renamed the replacement fails, and the next run
-starts by renaming it.
+release, under the temporary name `incoming-<file>.<start of its sha256>.part`
+(`scripts/publish.R`). A run that stops before it has renamed the replacement
+fails, and the next run renames it before it merges.
 
 `data/requeue/requeue.tsv` lists package versions to measure again (package,
 version, reason). Each collect leg measures up to `REQUEUE_PER_RUN` of them
