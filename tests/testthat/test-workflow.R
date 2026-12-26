@@ -33,6 +33,25 @@ test_that("a published database that is gone from the release is never replaced 
   }
 })
 
+# The merge step above is the second net: the bootstrap job has put the file in place before.
+test_that("a database left under its temporary name is back before a leg or the merge reads the release", {
+  jobs <- yaml::read_yaml(test_path("..", "..", ".github", "workflows", "update.yml"))$jobs
+  finish <- Filter(function(s) any(grepl("--finish", s$run, fixed = TRUE)), jobs$bootstrap$steps)
+  expect_length(finish, 1L)
+  # The legs write to the internal release side by side, so only the public one gets this.
+  expect_equal(finish[[1]]$run, "Rscript scripts/publish.R --finish \"$PUBLIC_TAG\"")
+  expect_equal(jobs$collect$needs, "bootstrap")
+  # The merge runs also after a leg failed, but not when that job did.
+  expect_setequal(jobs$merge$needs, c("guard", "bootstrap", "collect"))
+  expect_match(jobs$merge[["if"]], "needs.bootstrap.result == 'success'", fixed = TRUE)
+
+  whole <- cov_db("a", "1.0", "3.6.5")
+  gh <- local_fake_gh(list("manifest.json" = "{}", "incoming-cran-coverage.db.part" = whole))
+  expect_identical(withr::with_envvar(c(PUBLIC_TAG = "current"), run_step(finish[[1]]$name, local_checkout()))$status, 0L)
+  expect_setequal(gh$names(), c("cran-coverage.db", "manifest.json"))
+  expect_identical(.versions(gh$path("cran-coverage.db")), "1.0")
+})
+
 test_that("a release that never had a database gets its first one", {
   got <- publish_coverage(cov_db("a", "2.0", "4.1.0"))
   expect_identical(got$status, 0L)

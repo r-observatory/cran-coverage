@@ -108,6 +108,8 @@ test_that("only the step under test puts a database on the public release", {
   }))
   up <- grep("scripts/publish.R [^#]*PUBLIC_TAG", lines, value = TRUE)
   expect_identical(up, c(
+    # Renames what the step under test has uploaded.
+    "update.yml run: Rscript scripts/publish.R --finish \"$PUBLIC_TAG\"",
     "update.yml if ! Rscript scripts/publish.R . \"$PUBLIC_TAG\" cran-coverage.db; then",
     "update.yml if [ -f manifest.json ]; then Rscript scripts/publish.R . \"$PUBLIC_TAG\" manifest.json; fi"))
   # What goes up in the old way goes to the internal release.

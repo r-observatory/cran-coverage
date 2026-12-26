@@ -81,7 +81,8 @@ jobs:
           decide true "No run started off GitHub since $since, so it runs."
 
   # Make sure both releases exist before the matrix fans out, so the runners do
-  # not race to create them.
+  # not race to create them, and that the public one has its files: a leg may
+  # start from its database.
   bootstrap:
     needs: guard
     if: ${{ !cancelled() && needs.guard.outputs.proceed != 'false' }}
@@ -125,6 +126,18 @@ jobs:
             --title "CRAN Coverage (internal state, covr 4)" \
             --notes "Per-runner shard databases and raw covr objects. Pipeline internals; not for direct use. Consumers should read cran-coverage.db on the 'current' release." \
             --prerelease || exit 1
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: "release"
+          use-public-rspm: true
+      # An earlier merge may have stopped between deleting an old file and renaming
+      # the new one. That one is then on the public release under a temporary name,
+      # and is put in place here, before anything reads the release.
+      - name: Finish what an earlier run left undone
+        run: Rscript scripts/publish.R --finish "$PUBLIC_TAG"
 
   collect:
     needs: bootstrap
@@ -147,9 +160,10 @@ jobs:
   # so whatever was collected is still merged.
   merge:
     # always() so a partial collect still merges, but not after the guard stood
-    # the run down: then nothing was collected and there is nothing to merge.
-    needs: [guard, collect]
-    if: ${{ always() && needs.guard.outputs.proceed != 'false' }}
+    # the run down or the bootstrap failed: then nothing was collected and there
+    # is nothing to merge.
+    needs: [guard, bootstrap, collect]
+    if: ${{ always() && needs.guard.outputs.proceed != 'false' && needs.bootstrap.result == 'success' }}
     runs-on: ubuntu-latest
     # Pinned by digest, paired with PPM_SNAPSHOT (see the top-level env).
     container: rocker/r2u:noble@sha256:cba79a1ae43bc489581624a88d70944e33038b7997c6d58776fc41073c275360
@@ -230,9 +244,10 @@ jobs:
           elif grep -qxE 'manifest\.json|incoming-cran-coverage\.db\.part' <<<"$PUB_ASSETS"; then
             # It has been there: the manifest goes up only after it, and the .part
             # is what scripts/publish.R leaves when it stops between deleting the
-            # old database and renaming the new one. The shards lack the rows
+            # old database and renaming the new one. The bootstrap job puts that
+            # one in place, so this is the second net. The shards lack the rows
             # measured with covr 3, so they alone must not take its place.
-            echo "::error::'${PUBLIC_TAG}' has had a cran-coverage.db and lacks it now. The shards alone lack the rows measured with covr 3, so nothing was published. If incoming-cran-coverage.db.part is there, rename it with the command in the summary of the run that left it; if not, upload the last cran-coverage.db again." >&2
+            echo "::error::'${PUBLIC_TAG}' has had a cran-coverage.db and lacks it now. The shards alone lack the rows measured with covr 3, so nothing was published. If incoming-cran-coverage.db.part is there, the next run puts it in place; if not, upload the last cran-coverage.db again." >&2
             exit 1
           fi
           # A crash in merge_shards (e.g. a fully-downloaded but corrupt or
@@ -364,8 +379,7 @@ jobs:
             writeLines(jsonlite::toJSON(man, auto_unbox = TRUE, pretty = TRUE), "manifest.json")
           ' || { echo "collection summary generation failed; leaving release notes unchanged"; exit 0; }
           gh release edit "$PUBLIC_TAG" --notes-file notes.md || true
-          # A failure shows: a manifest left under its temporary name stays there,
-          # and stops the next run, until someone renames it.
+          # Without `|| true`: a manifest that did not go up makes the run red.
           if [ -f manifest.json ]; then Rscript scripts/publish.R . "$PUBLIC_TAG" manifest.json; fi
 
   keepalive:
