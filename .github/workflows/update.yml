@@ -216,7 +216,7 @@ jobs:
             exit 1
           fi
           PRIOR=0
-          if echo "$PUB_ASSETS" | grep -qx cran-coverage.db; then
+          if grep -qx cran-coverage.db <<<"$PUB_ASSETS"; then
             if ! gh release download "$PUBLIC_TAG" --pattern cran-coverage.db --dir prior; then
               echo "canonical exists but could not be downloaded (transient API error); aborting" >&2
               exit 1
@@ -227,6 +227,13 @@ jobs:
               exit 1
             fi
             cp -f prior/cran-coverage.db out-cran-coverage.db
+          elif grep -qxE 'manifest\.json|incoming-cran-coverage\.db\.part' <<<"$PUB_ASSETS"; then
+            # It has been there: the manifest goes up only after it, and the .part
+            # is what scripts/publish.R leaves when it stops between deleting the
+            # old database and renaming the new one. The shards lack the rows
+            # measured with covr 3, so they alone must not take its place.
+            echo "::error::'${PUBLIC_TAG}' has had a cran-coverage.db and lacks it now. The shards alone lack the rows measured with covr 3, so nothing was published. If incoming-cran-coverage.db.part is there, rename it with the command in the summary of the run that left it; if not, upload the last cran-coverage.db again." >&2
+            exit 1
           fi
           # A crash in merge_shards (e.g. a fully-downloaded but corrupt or
           # schema-mismatched shard) exits the Rscript non-zero with no stdout.
@@ -257,10 +264,12 @@ jobs:
             echo "refusing to publish merged DB (${MERGED} rows) over the prior canonical (${PRIOR} rows)"
             exit 0
           fi
-          # gh's file#name is a display label, not a rename, so copy to the
-          # target filename first. A failed publish is FATAL (surfaces as a red
+          # scripts/publish.R uploads the copy under a temporary name, checks it,
+          # and only then deletes the old database, so a failed call never leaves
+          # the release without one. A failed publish is FATAL (surfaces as a red
           # run) rather than a silent green no-op: the shards are safe and the
-          # next run retries, but a persistently frozen canonical must be visible.
+          # next run merges them again, but a persistently frozen canonical must
+          # be visible.
           cp -f out-cran-coverage.db cran-coverage.db
           # What each table and column means goes into that copy, whatever the
           # last release or a shard had. The figures took hours to measure, so
@@ -274,12 +283,13 @@ jobs:
             rm -f cran-coverage.db-journal
             cp -f out-cran-coverage.db cran-coverage.db
           fi
-          if ! gh release upload "$PUBLIC_TAG" cran-coverage.db --clobber; then
-            echo "failed to upload the merged canonical (transient API error); shards are safe, the next run retries" >&2
+          if ! Rscript scripts/publish.R . "$PUBLIC_TAG" cran-coverage.db; then
+            echo "the merged canonical was not published, for the reason above; the shards are safe" >&2
             exit 1
           fi
+      # Only when the step above went well: the notes and the manifest describe
+      # the database that is on the release.
       - name: Publish collection summary
-        if: always()
         run: |
           set -uo pipefail
           if [ ! -f out-cran-coverage.db ]; then echo "no merged database; nothing to summarize"; exit 0; fi
@@ -354,7 +364,9 @@ jobs:
             writeLines(jsonlite::toJSON(man, auto_unbox = TRUE, pretty = TRUE), "manifest.json")
           ' || { echo "collection summary generation failed; leaving release notes unchanged"; exit 0; }
           gh release edit "$PUBLIC_TAG" --notes-file notes.md || true
-          if [ -f manifest.json ]; then gh release upload "$PUBLIC_TAG" manifest.json --clobber || true; fi
+          # A failure shows: a manifest left under its temporary name stays there,
+          # and stops the next run, until someone renames it.
+          if [ -f manifest.json ]; then Rscript scripts/publish.R . "$PUBLIC_TAG" manifest.json; fi
 
   keepalive:
     # GitHub disables a public repository's scheduled workflows after 60 days
