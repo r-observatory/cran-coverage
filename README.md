@@ -67,10 +67,11 @@ For CRAN's data together with the other R Observatory sources, use
 - `coverage_file` - one row per file: `package`, `version`, `file`.
 - `coverage_function` - one row per function, joinable to the analyzer's
   function records on (`file`, `label`): `package`, `version`, `file`, `label`.
+- `data_dictionary` - what each table and column means.
 - Raw covr objects, bundled by runner and package first letter as
   `covr-raw-s<runner>-<letter>.tar.gz` assets of the `internal-covr4` release.
 
-The keys are what a row stands for; the tables declare none.
+The keys are what a row stands for; the three `coverage_` tables declare none.
 
 ## What to know before you use it
 
@@ -99,9 +100,9 @@ which also lists the rows per table and the size and sha256 of the database.
 ## covr 3 and covr 4
 
 Every current release was measured again with covr 4 in December 2026. Older
-releases keep the covr 3 figures they had. covr 4 counts coverage more
-strictly, so compare two figures only when the major versions in their
-`covr_version` are the same. The `internal` release holds the raw covr objects
+releases keep the covr 3 figures they had. covr 4 counts differently, so
+compare two figures only when the major versions in their `covr_version` are
+the same. The `internal` release holds the raw covr objects
 and shard databases of covr 3 as they were at the move. Nothing writes to it any
 more.
 

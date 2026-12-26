@@ -42,5 +42,6 @@ jobs:
             if (any(n == 0L)) { cat("FAIL: a package repository is empty\n"); quit(status = 1) }
             cat("covr", as.character(packageVersion("covr")), "\n")
           '
+      # SKIP_DICTIONARY_TEST is not set here, so a column without a description fails.
       - name: Run unit tests
         run: Rscript tests/testthat.R

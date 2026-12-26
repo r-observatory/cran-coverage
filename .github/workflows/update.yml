@@ -262,6 +262,18 @@ jobs:
           # run) rather than a silent green no-op: the shards are safe and the
           # next run retries, but a persistently frozen canonical must be visible.
           cp -f out-cran-coverage.db cran-coverage.db
+          # What each table and column means goes into that copy, whatever the
+          # last release or a shard had. The figures took hours to measure, so
+          # nothing here may cost them: a dictionary.csv that cannot be read is a
+          # warning, and when R itself ends halfway the copy is made again.
+          if ! Rscript -e '
+            source("scripts/export.R"); source("scripts/dictionary.R")
+            describe_database("cran-coverage.db", "dictionary.csv")
+          '; then
+            echo "::warning::data_dictionary not written: R ended before it was done"
+            rm -f cran-coverage.db-journal
+            cp -f out-cran-coverage.db cran-coverage.db
+          fi
           if ! gh release upload "$PUBLIC_TAG" cran-coverage.db --clobber; then
             echo "failed to upload the merged canonical (transient API error); shards are safe, the next run retries" >&2
             exit 1
