@@ -100,9 +100,9 @@ which also lists the rows per table and the size and sha256 of the database.
 ## covr 3 and covr 4
 
 Every current release was measured again with covr 4 in December 2026. Older
-releases keep the covr 3 figures they had. covr 4 counts coverage more
-strictly, so compare two figures only when the major versions in their
-`covr_version` are the same. The `internal` release holds the raw covr objects
+releases keep the covr 3 figures they had. covr 4 counts differently, so
+compare two figures only when the major versions in their `covr_version` are
+the same. The `internal` release holds the raw covr objects
 and shard databases of covr 3 as they were at the move. Nothing writes to it any
 more.
 
