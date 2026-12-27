@@ -599,6 +599,27 @@ replace_versions <- function(con, summary_df, file_df, func_df) {
   upsert_coverage(con, summary_df, NULL, NULL)
 }
 
+#' Empty the counts of compiled code where nothing counted it.
+#'
+#' Under covr 3 the figures of a failing suite came from the traces of its R code
+#' alone, and its row says 0 lines of compiled code whether the package has any or
+#' not. covr 4 counts it in those runs too, and R's own packages were never
+#' measured with covr 3, so their rows stay as they are. Nothing measures with
+#' covr 3 any more: once these rows are changed, this finds none.
+#'
+#' @param con Open DBI connection.
+#' @return The number of rows changed.
+empty_uncounted_compiled <- function(con) {
+  cols <- DBI::dbListFields(con, "coverage_summary")
+  if (!all(c("covr_status", "covr_version", "compiled_lines_total") %in% cols)) return(0L)
+  DBI::dbExecute(con, paste(
+    "UPDATE coverage_summary SET compiled_lines_total = NULL, compiled_lines_covered = NULL",
+    "WHERE covr_status = 'test_error' AND compiled_lines_total = 0",
+    # As covr_major() reads them: a row that names no covr is covr 3's.
+    "AND (COALESCE(covr_version, '') = '' OR covr_version LIKE '3.%')",
+    if ("catalogue" %in% cols) "AND COALESCE(catalogue, '') <> 'r'"))
+}
+
 #' Merge per-shard coverage databases into one canonical database.
 #'
 #' Matrix runners each publish their own cran-coverage-shard-<i>.db so no
@@ -608,7 +629,8 @@ replace_versions <- function(con, summary_df, file_df, func_df) {
 #' and function rows together, so a version measured again never keeps a file or
 #' function row its new measurement lacks. A package appearing in two shards
 #' keeps the last-written rows. Each shard is one transaction, so one that
-#' cannot be merged changes nothing.
+#' cannot be merged changes nothing. At the end the counts of compiled code that
+#' covr 3 never made are emptied (see empty_uncounted_compiled).
 #'
 #' @param shard_paths Character vector of per-shard database file paths.
 #'   Missing or unreadable shards are skipped.
@@ -628,6 +650,11 @@ merge_shards <- function(shard_paths, out_path) {
       DBI::dbGetQuery(src, "SELECT * FROM coverage_function") else NULL
     DBI::dbDisconnect(src)
     DBI::dbWithTransaction(con, replace_versions(con, summ, filed, funcd))
+  }
+  emptied <- empty_uncounted_compiled(con)
+  if (emptied > 0L) {
+    message(sprintf("%d rows of covr 3 with a failing test: their compiled code was not counted, so its counts are now empty",
+                    emptied))
   }
   invisible(as.integer(
     DBI::dbGetQuery(con, "SELECT COUNT(*) n FROM coverage_summary")$n))
