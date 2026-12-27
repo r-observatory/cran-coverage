@@ -4,7 +4,7 @@
 # DBI nor RSQLite.
 
 # What earlier releases of R need changed in their sources before R is built, in files that hold none
-# of the code that is measured: the file, how often the text is there in release `r` (counted in the
+# of the code that is measured, but for the parser of R 3.1.0: the file, how often the text is there in release `r` (counted in the
 # sources of the releases, 0 where nothing is to change), the text, what takes its place, and why.
 BASE_R_SOURCE_CHANGES <- list(
   # The image has libcurl 8, which these releases refuse. They build with it once this line is changed.
@@ -26,7 +26,19 @@ BASE_R_SOURCE_CHANGES <- list(
   list(file = "src/library/stats/tests/nlm.R",
        times = function(r) if (r >= "3.5.0" && r < "4.2.2") 1L else 0L,
        from = "est = c(2e-5,  1e-10, 1e-14)", to = "est = c(1e-4,  1e-10, 1e-14)",
-       why = "stats' test of nlm() now allows 1e-4 for one estimate, as from R 4.2.2 on"))
+       why = "stats' test of nlm() now allows 1e-4 for one estimate, as from R 4.2.2 on"),
+  # The parser of R 3.1.0 keeps its table of numbers from one file to the next and doesn't clear it, so
+  # getParseData() names wrong parents. covr finds the code inside if() and loops by them, and missed a
+  # fifth of the lines of R code. R 3.1.1 clears the table. The file is measured, as compiled code of
+  # base, so the loop goes on a line that is there already: the number of lines stays.
+  list(file = "src/main/gram.c",
+       times = function(r) if (r == "3.1.0") 1L else 0L,
+       from = paste0("    ParseState.data_count = 0 ;\n}\n\n\nstatic void ParseContextInit(void)\n{\n",
+                     "    R_ParseContextLast = 0;\n    R_ParseContext[0] = '\\0';\n    \n    colon = 0 ;\n"),
+       to = paste0("    ParseState.data_count = 0 ; for (int i = 1; i <= ID_COUNT; i++) ID_ID( i ) = 0;\n}\n\n\n",
+                   "static void ParseContextInit(void)\n{\n",
+                   "    R_ParseContextLast = 0;\n    R_ParseContext[0] = '\\0';\n    \n    colon = 0 ;\n"),
+       why = "the parser now clears its table before each file, as from R 3.1.1 on"))
 
 #' Changes the unpacked source of R `version` in `source_dir` where BASE_R_SOURCE_CHANGES says so, and
 #' gives what it changed as text, for the log. Every file is looked at first, whatever the release: if

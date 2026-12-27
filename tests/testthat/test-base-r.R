@@ -667,11 +667,12 @@ expect_texts <- function(version, times) {
              "est = c(2e-5,  1e-10, 1e-14)")
   source <- function() fake_r_source(libcurl = if (version >= "3.2.0") sprintf("exit(%d);", times[1]),
                                      checks = rep("$(top_builddir)/bin/R CMD check", times[2]),
-                                     nlm = if (version >= "3.5.0") c("1e-4", "2e-5")[times[3] + 1], envir = parent.frame())
+                                     nlm = if (version >= "3.5.0") c("1e-4", "2e-5")[times[3] + 1],
+                                     clears = version != "3.1.0", envir = parent.frame())
   count <- function(text, file) lengths(regmatches(file, gregexpr(text, file, fixed = TRUE, useBytes = TRUE)))
   root <- source()
   did <- base_r_prepare_source(root, version)
-  expect_identical(sub(": .*", "", did), files[times > 0], info = version)
+  expect_identical(sub(": .*", "", did), c(files[times > 0], if (version == "3.1.0") "src/main/gram.c"), info = version)
   for (i in which(file.exists(file.path(root, files)))) {
     expect_identical(count(texts[i], rawToChar(readBin(file.path(root, files[i]), "raw", 1e5))), 0L, info = version)
   }
@@ -711,4 +712,26 @@ test_that("stats' test of nlm() needs its change from R 3.5.0 on", {
   expect_texts("3.4.4", c(1L, 2L, 0L))
   expect_texts("3.5.0", c(1L, 2L, 1L))
   expect_texts("4.0.5", c(1L, 2L, 1L))
+})
+
+test_that("R 3.1.0's parser clears its table before each file, as R 3.1.1's does, on a line that is there already", {
+  parser <- function(root) readLines(file.path(root, "src/main/gram.c"))
+  root <- fake_r_source(libcurl = NULL, nlm = NULL, clears = FALSE)
+  before <- parser(root)
+  did <- base_r_prepare_source(root, "3.1.0")
+  expect_match(did[2], "^src/main/gram.c: .*R 3.1.1")
+  after <- parser(root)
+  # The compiled code of src/main is in base's figures, so the number of its lines must stay.
+  expect_length(after, length(before))
+  expect_identical(which(after != before), 3L)
+  expect_identical(after[3], "    ParseState.data_count = 0 ; for (int i = 1; i <= ID_COUNT; i++) ID_ID( i ) = 0;")
+
+  # R 3.1.0 only: the release after has the lines, and one that lacks them is not what was looked at.
+  root <- fake_r_source(libcurl = NULL, nlm = NULL, clears = TRUE)
+  before <- parser(root)
+  expect_length(base_r_prepare_source(root, "3.1.1"), 1L)
+  expect_identical(parser(root), before)
+  expect_error(base_r_prepare_source(fake_r_source(libcurl = NULL, nlm = NULL, clears = TRUE), "3.1.0"), "gram.c has .* 0 times, not 1")
+  expect_error(base_r_prepare_source(fake_r_source(libcurl = NULL, nlm = NULL, clears = FALSE), "3.1.1"), "gram.c has .* 1 time, not 0")
+  expect_error(base_r_prepare_source(fake_r_source(libcurl = NULL, nlm = NULL), "3.1.0"), "3.1.0's source has no src/main/gram.c")
 })

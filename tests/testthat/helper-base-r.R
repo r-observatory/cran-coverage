@@ -115,13 +115,14 @@ base_r_db <- function(version, summary = identity, files = NULL, functions = NUL
   path
 }
 
-#' The three files of R's sources that base_r_prepare_source() may change, cut down to the lines around
+#' The files of R's sources that base_r_prepare_source() may change, cut down to the lines around
 #' its text, in a new folder. `libcurl` is what configure does with libcurl 8, or NULL where it asks
 #' nothing of libcurl, `checks` holds the command by which each rule for R's own packages runs R CMD
-#' check, and `nlm` is how far stats' test of nlm() lets an estimate be off: 2e-5 before R 4.2.2, and
-#' NULL where there is no such test.
+#' check, `nlm` is how far stats' test of nlm() lets an estimate be off: 2e-5 before R 4.2.2, and
+#' NULL where there is no such test, and `clears` is whether the parser clears its table of numbers
+#' before each file (R 3.1.1 on), or NULL for a source without the parser.
 fake_r_source <- function(libcurl = "exit(1);", checks = rep("$(top_builddir)/bin/R CMD check", 2), nlm = "1e-4",
-                          envir = parent.frame()) {
+                          clears = NULL, envir = parent.frame()) {
   root <- withr::local_tempdir(.local_envir = envir)
   dir.create(file.path(root, "tests"))
   dir.create(file.path(root, "src/library/stats/tests"), recursive = TRUE)
@@ -139,5 +140,12 @@ fake_r_source <- function(libcurl = "exit(1);", checks = rep("$(top_builddir)/bi
   writeLines(c("test-Packages1:", paste0("\t  ", checks, " --install=skip --no-build-vignettes \\"),
                "test-Packages1-Recommended:", "\t    _R_CHECK_FORCE_SUGGESTS_=FALSE $(R3) --install=skip \\"),
              file.path(root, "tests/Makefile.common"))
+  if (!is.null(clears)) {
+    dir.create(file.path(root, "src/main"))
+    writeLines(c("static void initData(void)", "{", "    ParseState.data_count = 0 ;",
+                 if (clears) c("    for (int i = 1; i <= ID_COUNT; i++)", "\tID_ID( i ) = 0;"), "}", "", "",
+                 "static void ParseContextInit(void)", "{", "    R_ParseContextLast = 0;", "    R_ParseContext[0] = '\\0';",
+                 "    ", "    colon = 0 ;", "", "    initData();", "}"), file.path(root, "src/main/gram.c"))
+  }
   root
 }

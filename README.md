@@ -222,7 +222,7 @@ only replace the files of the release it measured.
   package. A package covr did not instrument gets `covr_error` and no figures.
 - **Changes to R's source.** The older releases need up to three changes before
   they are built, and `base_r_prepare_source()` makes them. None is in code that is
-  measured. If the text to change isn't there just as often as expected, or is there
+  measured, except the last. If the text to change isn't there just as often as expected, or is there
   in a release that shouldn't have it, the run stops before the build.
   - R 3.2.0, 3.2.1 and 3.3.0 to 4.2.3 refuse libcurl 8, which the image has, in one
     line of `configure`; that line now accepts it. Before 3.2.0 R asks nothing of
@@ -234,6 +234,11 @@ only replace the files of the release it measured.
   - R 3.5.0 to 4.2.1 stop in stats' test of `nlm()` on the Ubuntu the image has,
     over one estimate that is off by more than 2e-5; the test now allows 1e-4, as
     R 4.2.2 does.
+  - The parser of R 3.1.0 doesn't clear a table between two files, so
+    `getParseData()` gives wrong parents for some code. covr finds the code inside
+    `if` and loops by them, and without the change it misses a fifth of the lines of
+    R code. The parser (`src/main/gram.c`, part of base) now clears the table, as in
+    R 3.1.1, on a line that is there already, so the number of lines stays.
 - **Time limits.** The build, the instrumenting, the examples, the tests and the
   collection each have a time limit. When a step reaches it, nothing is
   published, the run fails, and the shard on the release stays as it was. Unless
