@@ -12,6 +12,18 @@ test_that("the merged database takes the place of the published one", {
   expect_equal(got$gh$text("manifest.json"), "{}")
 })
 
+test_that("the next merge publishes the rows of covr 3 without a count of compiled code that nobody made", {
+  prior <- shard_with(data.frame(package = "a", version = "1.0", covr_status = "test_error", covr_version = "3.6.5",
+                                 line_pct = 40, compiled_lines_total = 0L, compiled_lines_covered = 0L))
+  got <- publish_coverage(cov_db("a", "2.0", "4.1.0"), prior)
+  expect_identical(got$status, 0L)
+  expect_match(got$log, "merged rows: 2 (prior canonical: 1)", fixed = TRUE, all = FALSE)
+  old <- from_db(got$db, "SELECT * FROM coverage_summary WHERE version = '1.0'")
+  expect_equal(old$line_pct, 40)
+  expect_identical(old$compiled_lines_total, NA_integer_)
+  expect_identical(old$compiled_lines_covered, NA_integer_)
+})
+
 test_that("an upload that fails leaves the published database on the release and fails the job", {
   got <- publish_coverage(cov_db("a", "2.0", "4.1.0"), cov_db("a", "1.0", "3.6.5"), fail = "upload")
   expect_identical(got$status, 1L)

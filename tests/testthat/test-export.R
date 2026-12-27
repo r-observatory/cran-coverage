@@ -176,3 +176,27 @@ test_that("with no catalogue column every row is CRAN's", {
   on.exit(DBI::dbDisconnect(con))
   expect_identical(cran_rows_where(con), "")
 })
+
+# covr 3 gave the coverage of a failing suite from the traces of its R code alone.
+.failing_suites <- function() {
+  data.frame(
+    package = c("failed", "unnamed", "passed", "compiled", "failed4", "stats"), version = "1.0",
+    covr_status = c("test_error", "test_error", "ok", "ok", "test_error", "test_error"),
+    covr_version = c("3.6.5", NA, "3.6.5", "3.6.5", "4.1.0", "3.6.5"), line_pct = 40, lines_total = 10L,
+    compiled_line_pct = c(NA, NA, NA, 50, NA, NA), compiled_lines_total = c(0L, 0L, 0L, 8L, 0L, 0L),
+    compiled_lines_covered = c(0L, 0L, 0L, 4L, 0L, 0L), catalogue = c(NA, NA, NA, NA, NA, "r"))
+}
+
+test_that("the merge empties the counts of compiled code that covr 3 did not count, and nothing else", {
+  out <- shard_with(.failing_suites())
+  expect_message(n <- merge_shards(cov_db("new", "1.0", "4.1.0"), out), "2 rows of covr 3")
+  expect_identical(n, 7L)
+  want <- .failing_suites()
+  want[1:2, c("compiled_lines_total", "compiled_lines_covered")] <- NA
+  got <- from_db(out, "SELECT * FROM coverage_summary WHERE package <> 'new'")
+  expect_equal(got, want)
+
+  # Once is enough: the next merge finds none.
+  expect_no_message(merge_shards(cov_db("new", "1.0", "4.1.0"), out))
+  expect_equal(from_db(out, "SELECT * FROM coverage_summary WHERE package <> 'new'"), want)
+})

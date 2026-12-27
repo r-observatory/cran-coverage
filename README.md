@@ -81,6 +81,9 @@ The keys are what a row stands for; the three `coverage_` tables declare none.
   neither do `build_fail`, `covr_error` and `timeout`. Those are NULL, not 0, so an
   average leaves them out without saying so. `test_error` means a test failed, and
   the figure covers what ran.
+- In the `test_error` rows of covr 3 (see below) compiled code was not counted. The
+  three `compiled_` columns are NULL there, and `line_pct` and `expr_pct` are of the R
+  code alone.
 - `tests_passed` is 0 for every row that is not `ok`, a package without tests
   included.
 - A package can have more than one version here. For CRAN as it is now, join on the
