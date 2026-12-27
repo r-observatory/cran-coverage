@@ -381,6 +381,7 @@ jobs:
             /opt/r/steps.tsv
             /opt/r/build/*.log
             /opt/r/build/tests/**/*.Rout.fail
+            /opt/r/build/tests/*.Rcheck/00check.log
           retention-days: 14
           if-no-files-found: ignore
 
