@@ -3,9 +3,10 @@
 # in the R it measures, which has covr and covr's imports and nothing else, so it loads neither
 # DBI nor RSQLite.
 
-# What earlier releases of R need changed in their sources before R is built, in files that hold none
-# of the code that is measured, but for the parser of R 3.1.0: the file, how often the text is there in release `r` (counted in the
-# sources of the releases, 0 where nothing is to change), the text, what takes its place, and why.
+# What earlier releases of R need changed in their sources before R is built. Only the parser of
+# R 3.1.0 is code that is measured. Each entry has the file, how often the text is there in release
+# `r` (counted in the sources of the releases, 0 where nothing is to change), the text, what takes
+# its place, and why.
 BASE_R_SOURCE_CHANGES <- list(
   # The image has libcurl 8, which these releases refuse. They build with it once this line is changed.
   # Their downloads then don't ask for TCP keepalive, in src/modules, which is in no package's figures.

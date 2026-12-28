@@ -221,9 +221,10 @@ only replace the files of the release it measured.
   failed, or its check stopped before running them. R's other failing tests are listed in the summary and blamed on no
   package. A package covr did not instrument gets `covr_error` and no figures.
 - **Changes to R's source.** The older releases need up to three changes before
-  they are built, and `base_r_prepare_source()` makes them. None is in code that is
-  measured, except the last. If the text to change isn't there just as often as expected, or is there
-  in a release that shouldn't have it, the run stops before the build.
+  they are built, and `base_r_prepare_source()` makes them. Only the last is in
+  code that is measured. If the text to change isn't there just as often as
+  expected, or is there in a release that shouldn't have it, the run stops before
+  the build.
   - R 3.2.0, 3.2.1 and 3.3.0 to 4.2.3 refuse libcurl 8, which the image has, in one
     line of `configure`; that line now accepts it. Before 3.2.0 R asks nothing of
     libcurl, and 3.2.2 to 3.2.5 accept it as they are.
