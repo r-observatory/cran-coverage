@@ -5,7 +5,7 @@
 # for R's recommended packages, built only or checked too. bash 3.2, no timeout and no nproc: these are systems of 2009 to 2013.
 set -u
 V=$R_V; B=/w/src; O=/w/out
-IFS=. read -r a b c <<< "$V"; N=$((a * 10000 + b * 100 + ${c:-0}))
+IFS=. read -r a b c <<< "${V%%[-a-z]*}"; N=$((a * 10000 + b * 100 + ${c:-0}))
 export PATH=/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin HOME=/root DISPLAY=:99 TZ=Europe/Vienna DEBIAN_FRONTEND=noninteractive
 if [ "$N" -ge 20100 ]; then export LANG=en_US.UTF-8; else export LANG=C; fi
 if [ "$N" -ge 10000 ]; then quiet=--vanilla; else quiet=--no-save; fi
@@ -79,9 +79,14 @@ packages)
   # gcov only once configure is done: its .gcno files make old ones take .gcno for the suffix of programs.
   flags="-O0 -w -D_Xconst=const"
   if [ "$N" -lt 20000 ]; then flags="$flags -rdynamic -fPIC"; fi
-  for n in gcc g++ gfortran; do printf '#!/bin/bash\nif [ -e /tmp/with-gcov ]; then set -- "$@" --coverage; fi\nexec /usr/bin/%s "$@" %s\n' $n "$flags" > /usr/local/bin/$n; chmod +x /usr/local/bin/$n; done
+  for n in gcc g++ gfortran; do printf '#!/bin/bash\nif [ -e /tmp/with-gcov ]; then set -- "$@" --coverage; fi\nPATH=/usr/bin:/bin exec /usr/bin/%s "$@" %s\n' $n "$flags" > /usr/local/bin/$n; chmod +x /usr/local/bin/$n; done
   ln -sf gcc /usr/local/bin/cc; ln -sf g++ /usr/local/bin/c++
   if [ "$N" -lt 20000 ]; then for n in f77 g77; do ln -sf gfortran /usr/local/bin/$n; done; fi
+  # R before 0.65 links its packages with ld, without -shared, as it doesn't know this system.
+  if [ "$N" -lt 6500 ]; then
+    printf '#!/bin/bash\nPATH=/usr/bin:/bin exec /usr/bin/gcc -shared --coverage -fPIC "$@"\n' > /usr/local/bin/ld; chmod +x /usr/local/bin/ld
+    apt-get install -y --force-yes --no-install-recommends strace >> $O/apt.log 2>&1
+  fi
   # R before 1.2.0 asks perl -v for its version and knows only the text of Perl up to 5.005.
   if [ "$N" -lt 10200 ]; then
     printf '#!/bin/bash\nif [ "$*" = -v ]; then echo; echo "This is perl, version 5.005_03 built for i386-linux"; echo; exit; fi\nexec /usr/bin/perl "$@"\n' > /usr/local/bin/perl
@@ -127,7 +132,11 @@ build)
     say STOP "make: $(grep -a -E 'error:|undefined reference|\*\*\*' $O/make.log | head -1)"; exit 1
   fi
   say BUILT yes
-  if [ "$N" -lt 6500 ]; then find . -name '*eda*' | head -12; fi
+  if [ "$N" -lt 6500 ]; then
+    find . -name '*eda*' | head -12; grep -n 'eda.so\|mva.so' $O/make.log | head
+    echo 'postscript("/tmp/x.ps"); plot(1:3); print(2)' > /tmp/ps.R
+    strace -f -e trace=open,stat64,stat,access $B/bin/R $quiet < /tmp/ps.R 2>&1 | grep -v '/lib/\|ld.so' | tail -n 25
+  fi
   if [ "$N" -ge 20000 ]; then alarm=900; else alarm=120; fi
   # Each R that a check starts is ended after a time, 15 minutes or 2, so that one that hangs costs no more than itself.
   for f in bin/exec/R bin/R.bin bin/R.binary; do
