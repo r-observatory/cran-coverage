@@ -36,6 +36,7 @@ sound <- function(envir = parent.frame(), ...) {
 earliest_r_raw <- function(release, version = if (grepl("^[0-9]+[.][0-9]+$", release)) paste0(release, ".0") else release,
                            envir = parent.frame()) {
   dir <- sound()
+  if (earliest_r_number(release) >= "2.0.0") file.copy(file.path(dir, "gcov-tests.txt.gz"), file.path(dir, "gcov-recommended.txt.gz"))
   facts <- file.path(dir, "facts.tsv")
   writeLines(sub("version\t1.3.1", paste0("version\t", version), readLines(facts)), facts)
   path <- withr::local_tempfile(fileext = ".tar.gz", .local_envir = envir)

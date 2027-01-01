@@ -43,6 +43,17 @@ test_that("a line counts as run when a run of it has a count, and the three shar
   expect_identical(c(row$compiled_examples_pct, row$compiled_line_pct, row$compiled_either_pct), c(40, 40, 60))
 })
 
+test_that("from R 2.0.0 on the tests are R's own and the checks of its recommended packages, together", {
+  arithmetic <- function(...) c("@@OBJ src/main", report("arithmetic.c", ...))
+  runs <- list(start = arithmetic("10" = 1, "11" = 0, "12" = 0), examples = arithmetic("10" = 1, "11" = 0, "12" = 0),
+               tests = arithmetic("10" = 1, "11" = 0, "12" = 0))
+  # The checks' counts go on from the tests', so that they hold both.
+  row <- earliest_r_rows(measured(c(runs, list(recommended = arithmetic("10" = 2, "11" = 4, "12" = 0)))), "2.0.0")$summary
+  expect_identical(c(row$compiled_lines_covered, row$compiled_either_covered, row$compiled_examples_covered), c(2L, 2L, 1L))
+  expect_error(earliest_r_rows(measured(runs), "2.0.0"), "R 2.0.0 has no counts of the checks of its recommended packages", fixed = TRUE)
+  expect_identical(earliest_r_rows(measured(runs), "1.9.1")$summary$compiled_lines_covered, 1L)
+})
+
 test_that("a file compiled into two objects counts once, and a line that one of them ran is run", {
   dir <- measured(list(start = character(), examples = c(
     "@@OBJ src/nmath", report("fround.c", "20" = 0, "21" = 0, "22" = 0), "@@OBJ src/main", report("../nmath/fround.c", "20" = 3, "21" = 0)),
@@ -171,8 +182,23 @@ test_that("a package that neither examples nor tests run is a fault, unless conf
                            "@@OBJ src/library/mva/src", report("dblcen.c", "5" = 0, "6" = 0))
   runs <- list(start = lines(1), examples = lines(20), tests = lines(30))
   expect_match(faults_of(measured(runs)), "R 1.3.1: neither its examples nor its tests ran a line of mva", fixed = TRUE)
-  old <- measured(runs, facts = c("system\tgcov\tgcov 4.3.2", "system\tlocale\tC", "system\tversion\t0.62.4", "examples\tbase\tok", "tests\tall\tfunsets"))
-  expect_identical(faults_of(old, "0.62.4"), character())
+  faults <- function(release) {
+    dir <- measured(runs, facts = c("system\tgcov\tgcov 4.3.2", "system\tlocale\tC", paste0("system\tversion\t", sub("-.*$", "", release)),
+                                    "examples\tbase\tok", "tests\tall\tfunsets"))
+    faults_of(dir, release)
+  }
+  expect_identical(faults("0.61.3"), character())
+  expect_identical(faults("0.50-a4"), character())
+  expect_match(faults("0.62.4"), "ran a line of mva", fixed = TRUE)
+  # eda's examples ran in 0.50-a4, and not in 0.50-a1.
+  runs <- lapply(runs, sub, pattern = "library/mva/src", replacement = "library/eda/src")
+  eda <- function(release) {
+    dir <- measured(runs, facts = c("system\tgcov\tgcov 4.3.2", "system\tlocale\tC", "system\tversion\t0.50", "examples\tbase\tok", "tests\tall\tfunsets"),
+                    files = c("src/main/arithmetic.c", "src/library/eda/src/dblcen.c"))
+    faults_of(dir, release)
+  }
+  expect_identical(eda("0.50-a1"), character())
+  expect_match(eda("0.50-a4"), "ran a line of eda", fixed = TRUE)
   expect_true(all(c(EARLIEST_R_NOT_RUN$first, EARLIEST_R_NOT_RUN$last) %in% EARLIEST_R_RELEASES))
   expect_true(all(nzchar(EARLIEST_R_NOT_RUN$why)))
 })

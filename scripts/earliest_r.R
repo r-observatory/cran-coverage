@@ -118,11 +118,16 @@ earliest_r_rows <- function(dir, release) {
   fact <- function(kind, name) c(facts$value[facts$kind == kind & facts$name == name], NA)[1]
   has_tests <- !identical(fact("tests", "all"), "none")
   if (has_tests && is.null(lines$tests)) stop("R ", release, " has no counts of its tests", call. = FALSE)
+  # From 2.0.0 on the tests are those that scripts/base_r.R counts for R 3.0.0 and later: R's own and the checks of its
+  # recommended packages. These were counted on top of R's own.
+  tests <- if (earliest_r_number(release) >= "2.0.0") lines$recommended else lines$tests
+  if (has_tests && is.null(tests)) stop("R ", release, " has no counts of the checks of its recommended packages", call. = FALSE)
   steps <- utils::read.table(file.path(dir, "steps.tsv"), col.names = c("step", "seconds", "code"), stringsAsFactors = FALSE)
   pct <- function(run) round(100 * mean(run), 4)
   rows <- lapply(sort(unique(lines$package)), function(p) {
-    x <- lines[lines$package == p, ]
-    either <- if (has_tests) x$examples | x$tests else x$examples
+    examples <- lines$examples[lines$package == p]
+    tested <- tests[lines$package == p]
+    either <- if (has_tests) examples | tested else examples
     failed <- c(examples = grepl("^stopped", fact("examples", p)), tests = any(facts$kind == "own-failed" & facts$name == p))
     pages <- as.integer(strsplit(fact("pages", p), " of ", fixed = TRUE)[[1]])
     data.frame(
@@ -130,10 +135,10 @@ earliest_r_rows <- function(dir, release) {
       gcov_version = fact("system", "gcov"), locale = fact("system", "locale"), seed = NA_integer_,
       line_pct = NA_real_, expr_pct = NA_real_, lines_total = NA_integer_, lines_covered = NA_integer_, lines_missed = NA_integer_,
       expr_total = NA_integer_, expr_covered = NA_integer_, expr_missed = NA_integer_,
-      compiled_line_pct = if (has_tests) pct(x$tests) else NA_real_,
-      compiled_lines_total = nrow(x),
-      compiled_lines_covered = if (has_tests) sum(x$tests) else NA_integer_,
-      compiled_examples_covered = sum(x$examples), compiled_examples_pct = pct(x$examples),
+      compiled_line_pct = if (has_tests) pct(tested) else NA_real_,
+      compiled_lines_total = length(examples),
+      compiled_lines_covered = if (has_tests) sum(tested) else NA_integer_,
+      compiled_examples_covered = sum(examples), compiled_examples_pct = pct(examples),
       compiled_either_covered = sum(either), compiled_either_pct = pct(either),
       example_pages = pages[2], example_pages_ok = pages[1],
       coverage_tests_pct = NA_real_, coverage_examples_pct = NA_real_, coverage_vignettes_pct = NA_real_, functions_not_measured = NA_integer_,
@@ -160,13 +165,13 @@ earliest_r_faults <- function(x, release) {
   pages <- facts[facts$kind == "pages", ]
   none <- startsWith(pages$value, "0 of ")
   not_run <- x$summary$package[x$summary$compiled_either_covered == 0L]
-  number <- earliest_r_number(release)
-  known <- number >= earliest_r_number(EARLIEST_R_NOT_RUN$first) & number <= earliest_r_number(EARLIEST_R_NOT_RUN$last)
+  at <- function(r) match(r, EARLIEST_R_RELEASES, nomatch = 0L)
+  known <- at(release) >= at(EARLIEST_R_NOT_RUN$first) & at(release) <= at(EARLIEST_R_NOT_RUN$last)
   not_run <- setdiff(not_run, EARLIEST_R_NOT_RUN$package[known])
   late <- x$steps$step[x$steps$code == 124L & !grepl("/", x$steps$step, fixed = TRUE)]
   faults <- c(
     if (!length(said)) "it doesn't say which R it is"
-    else if (!release %in% "0.49" && !identical(said, asked) && !identical(said, sub("-.*$", "", release))) paste("it says that it is R", said),
+    else if (!identical(said, asked) && !identical(said, sub("-.*$", "", release))) paste("it says that it is R", said),
     if (!any(facts$kind == "examples")) "no examples were run",
     idle[nzchar(idle)],
     sprintf("none of the %s help pages of %s ended well", sub("0 of ", "", pages$value[none], fixed = TRUE), pages$name[none]),

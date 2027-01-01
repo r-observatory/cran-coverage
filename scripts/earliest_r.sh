@@ -149,9 +149,10 @@ build() {
   if before 2.0.0; then alarm=120; else alarm=900; fi
   for f in bin/exec/R bin/R.bin bin/R.binary; do
     if [ -f $f ]; then
-      mv $f $f.real
-      printf '#!/bin/sh\nexec perl -e '"'"'alarm shift; exec {$ARGV[0]} @ARGV'"'"' %s "$0.real" "$@"\n' $alarm > $f
-      chmod +x $f; touch -r $f.real $f; break
+      # Not beside it: each file in bin/exec is an architecture to R 2.x.
+      mv $f /w/R.real
+      printf '#!/bin/sh\nexec perl -e '"'"'alarm shift; exec {$ARGV[0]} @ARGV'"'"' %s /w/R.real "$@"\n' $alarm > $f
+      chmod +x $f; touch -r /w/R.real $f; break
     fi
   done
   forget

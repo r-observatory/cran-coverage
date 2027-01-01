@@ -116,5 +116,5 @@ EARLIEST_R_CORE_DIRS <- c("src/math", "src/applc", "src/appl.c", "src/graphics")
 # Packages of which neither R's examples nor R's tests run a line in these releases, and why. Any other package like that
 # stops a run, as its code may only have failed to load.
 EARLIEST_R_NOT_RUN <- data.frame(
-  package = c("mva", "eda"), first = c("0.49", "0.49"), last = c("0.62.4", "0.49"),
-  why = "up to 0.62.4 R runs the examples of base's help pages alone, and none of them uses it", stringsAsFactors = FALSE)
+  package = c("mva", "eda"), first = c("0.49", "0.49"), last = c("0.61.3", "0.50-a1"),
+  why = "up to 0.61.3 R runs the examples of base's help pages alone, and none of them uses it", stringsAsFactors = FALSE)
