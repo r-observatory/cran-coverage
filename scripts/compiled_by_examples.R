@@ -89,6 +89,7 @@ compiled_tables <- function(figures) {
 }
 
 if (identical(sys.nframe(), 0L)) {
+  options(warn = 1)   # each warning beside what caused it, in the log
   for (s in c("config.R", "coverage.R", "export.R", "base_r.R", "compare_base_r.R")) source(file.path("scripts", s))
   args <- commandArgs(trailingOnly = TRUE)
   what <- paste(args[1], length(args))

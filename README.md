@@ -205,6 +205,10 @@ only replace the files of the release it measured.
 - **The two figures.** `line_pct` is the share of the package's lines that R's
   tests ran, R code and compiled code together. `coverage_examples_pct` is the
   share R's examples ran.
+- **Compiled code by itself.** `compiled_line_pct` is what R's tests ran of it,
+  `compiled_examples_pct` what R's examples ran and `compiled_either_pct` what either
+  of them ran, where a line that both ran counts once. All three are shares of the
+  same lines, `compiled_lines_total`.
 - **Whose code is whose.** R code is split by its folder,
   `src/library/<package>/R`, and compiled code in `src/library/<package>/src`
   goes to that package. The interpreter and maths library (`src/main`,
@@ -298,6 +302,24 @@ The `publish` job waits for any `update.yml` run, and a newer one queued behind 
 can cancel the wait. Then re-run that job alone (`gh run rerun --job <publish job
 id>`): it takes the shard from the artifact. The figures reach the public database
 with the next `update.yml` run.
+
+### What the examples ran of the compiled code, for releases measured earlier
+
+Runs since January 2027 fill `compiled_examples_covered`, `compiled_examples_pct`,
+`compiled_either_covered` and `compiled_either_pct` themselves. For the 60 releases
+measured before that, `compiled-by-examples.yml` works them out from the raw file of
+each run, without measuring again. It is started by hand:
+
+- `gh workflow run compiled-by-examples.yml` prints the figures and changes nothing.
+  Each release's are also kept for 90 days as an artifact of the run.
+- `-f publish=true` writes them into the shards on `internal-covr4`. They reach the
+  public database with the next `update.yml` run.
+- `-f releases="4.5.3 4.6.2"` reads only those. Without it, every release with a raw
+  file is read.
+
+The raw file must give exactly the lines of compiled code, and the lines R's tests ran,
+that the release's shard has. Otherwise that release stops, its shard stays as it was,
+and the others go on.
 
 ### Releases before 4.1.0
 
