@@ -87,3 +87,34 @@ BASE_R_PACKAGES <- c("base", "compiler", "datasets", "graphics", "grDevices", "g
 # The folders of R's sources whose compiled code is base's: the interpreter, its maths and its
 # platform code. Compiled code elsewhere outside a package folder belongs to no package.
 BASE_R_CORE_DIRS <- c("src/main", "src/nmath", "src/appl", "src/unix")
+
+# The earliest releases of R, measured from their compiled code alone by scripts/earliest_r.sh and scripts/earliest_r.R.
+# Named as R's own list of releases names them (r-hub's API), which has no .0 at the end up to 1.4. That list lacks
+# 0.60.1, which CRAN has. CRAN has no source of a release before 0.49.
+EARLIEST_R_RELEASES <- c(
+  "0.49", "0.50-a1", "0.50-a4", "0.60", "0.60.1", "0.61", "0.61.1", "0.61.2", "0.61.3", "0.62", "0.62.1", "0.62.2",
+  "0.62.3", "0.62.4", "0.63", "0.63.1", "0.63.2", "0.63.3", "0.64", "0.64.1", "0.64.2", "0.65", "0.65.1", "0.90",
+  "0.90.1", "0.99", "1.0", "1.0.1", "1.1", "1.1.1", "1.2", "1.2.1", "1.2.2", "1.2.3", "1.3", "1.3.1", "1.4", "1.4.1",
+  "1.5.0", "1.5.1", "1.6.0", "1.6.1", "1.6.2", "1.7.0", "1.7.1", "1.8.0", "1.8.1", "1.9.0", "1.9.1", "2.0.0", "2.0.1",
+  "2.1.0", "2.1.1", "2.2.0", "2.2.1", "2.3.0", "2.3.1", "2.4.0", "2.4.1", "2.5.0", "2.5.1", "2.6.0", "2.6.1", "2.6.2",
+  "2.7.0", "2.7.1", "2.7.2", "2.8.0", "2.8.1", "2.9.0", "2.9.1", "2.9.2", "2.10.0", "2.10.1", "2.11.0", "2.11.1",
+  "2.12.0", "2.12.1", "2.12.2", "2.13.0", "2.13.1", "2.13.2", "2.14.0", "2.14.1", "2.14.2", "2.15.0", "2.15.1",
+  "2.15.2", "2.15.3")
+# Debian 5 of 2009, for 64-bit, the system they are built in (scripts/earliest_r_image.sh), and the sum of the file that
+# holds it with what was installed in it, earliest-r-image.tar.zst on the internal release. Every release must be measured
+# in the same image, or its figures can differ by the compiler alone. Empty: no image has been kept yet.
+EARLIEST_R_BASE_IMAGE <- "debian/eol@sha256:3edc0f79ae379a67d37dc007daa3e45ebf3b3b29d9d128d4b50f60de22ef6549"
+EARLIEST_R_IMAGE_SHA256 <- ""
+# R 3.0.0 is measured the same way too, as a check against its published figures. Its rows are never published.
+EARLIEST_R_CHECK <- "3.0.0"
+# Packages that came with these releases and that R no longer has. Their code went into stats in R 1.9.0, but for lqs,
+# which went to MASS.
+EARLIEST_R_GONE <- c("ctest", "eda", "lqs", "modreg", "mva", "nls", "ts")
+# Folders that hold what is in BASE_R_CORE_DIRS now: src/applc in 0.49, src/appl.c from 0.50 to 0.61.3, src/math up to
+# 0.61.3, and src/graphics up to 0.62.4.
+EARLIEST_R_CORE_DIRS <- c("src/math", "src/applc", "src/appl.c", "src/graphics")
+# Packages of which neither R's examples nor R's tests run a line in these releases, and why. Any other package like that
+# stops a run, as its code may only have failed to load.
+EARLIEST_R_NOT_RUN <- data.frame(
+  package = c("mva", "eda"), first = c("0.49", "0.49"), last = c("0.62.4", "0.49"),
+  why = "up to 0.62.4 R runs the examples of base's help pages alone, and none of them uses it", stringsAsFactors = FALSE)
