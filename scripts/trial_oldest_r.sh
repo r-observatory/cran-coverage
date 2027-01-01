@@ -1,8 +1,8 @@
 #!/bin/bash
 # Not for main. The steps of the trial of R 0.49 to 2.15.3, run inside a Debian of that time:
 #   trial_oldest_r.sh packages|build|examples|tests
-# /w/src has R's unpacked source, /w/out takes what is kept. The environment gives R_V and IMG, and REC=yes for R's
-# recommended packages. bash 3.2, no timeout and no nproc: these are systems of 2009 to 2013.
+# /w/src has R's unpacked source, /w/out takes what is kept. The environment gives R_V and IMG, and REC=build or yes
+# for R's recommended packages, built only or checked too. bash 3.2, no timeout and no nproc: these are systems of 2009 to 2013.
 set -u
 V=$R_V; B=/w/src; O=/w/out
 IFS=. read -r a b c <<< "$V"; N=$((a * 10000 + b * 100 + ${c:-0}))
@@ -32,7 +32,7 @@ timed() {
 # gcov's text for every object, one after the other, so that no report of a header overwrites another's.
 count() {
   local start=$SECONDS g d
-  find $B -name '*.gcno' | grep -v -e conftest -e /standalone/ -e "^$B/tests/" | sort > /tmp/objects
+  find $B -name '*.gcno' | grep -v -e conftest -e /standalone/ -e /Recommended/ -e "^$B/tests/" | sort > /tmp/objects
   while read -r g; do
     d=${g%/*}
     ( cd "$d" && rm -f ./*.gcov && gcov -p "${g##*/}" > /dev/null 2>> $O/gcov-messages-$1.txt
@@ -53,7 +53,7 @@ packages)
   core="build-essential gfortran perl bison file autotools-dev texinfo groff-base less zip unzip locales procps
     libncurses5-dev libx11-dev libxt-dev libxmu-dev x11proto-core-dev zlib1g-dev libbz2-dev libpcre3-dev xvfb xauth xfonts-base"
   case $IMG in
-    lenny*) if [ "$N" -ge 10200 ]; then core="$core libreadline5-dev"; fi; more="gdb tcl8.4-dev tk8.4-dev libpng12-dev libjpeg62-dev libtiff4-dev libcairo2-dev libpango1.0-dev libicu-dev" ;;
+    lenny*) if [ "$N" -ge 10200 ]; then core="$core libreadline5-dev"; fi; more="valgrind tcl8.4-dev tk8.4-dev libpng12-dev libjpeg62-dev libtiff4-dev libcairo2-dev libpango1.0-dev libicu-dev" ;;
     squeeze*) core="$core libreadline-dev"; more="tcl8.5-dev tk8.5-dev libpng12-dev libjpeg62-dev libtiff4-dev libcairo2-dev libpango1.0-dev libicu-dev liblzma-dev" ;;
     *) core="$core libreadline-dev"; more="tcl8.5-dev tk8.5-dev libpng12-dev libjpeg8-dev libtiff5-dev libcairo2-dev libpango1.0-dev libicu-dev liblzma-dev" ;;
   esac
@@ -81,9 +81,9 @@ build)
   if [ "$N" -lt 20000 ]; then
     for f in $(find . -name config.guess -o -name config.sub); do cp "/usr/share/misc/${f##*/}" "$f"; say CHANGE "$f from autotools-dev"; done
   fi
-  for f in $(grep -rlE '__setfpucw\(_FPU_[A-Z]*\);' src); do
+  if [ "$N" -lt 20000 ]; then for f in $(grep -rlE '__setfpucw\(_FPU_[A-Z]*\);' src); do
     sed -i 's/__setfpucw(\(_FPU_[A-Z]*\));/{ fpu_control_t cw = \1; _FPU_SETCW(cw); }/' "$f"; say CHANGE "$f: __setfpucw() is _FPU_SETCW()"
-  done
+  done; fi
   for f in $(grep -rlE '#x ## "_"|"\." ## SHLIBEXT' --include='*.h' --include='*.in' --include='*.h.in' .); do
     sed -i 's/#x ## "_"/#x "_"/; s/"\." ## SHLIBEXT/"." SHLIBEXT/' "$f"; say CHANGE "$f: no ## before a string"
   done
@@ -91,7 +91,7 @@ build)
     sed -i 's/#ifdef _ZLIB_H/#if defined(_ZLIB_H) || defined(ZLIB_H)/' "$f"; say CHANGE "$f: also knows zlib 1.2 by its header"
   done
   opt=""
-  if [ "$REC" != yes ]; then opt="$opt --without-recommended-packages"; fi
+  if [ "$REC" = no ]; then opt="$opt --without-recommended-packages"; fi
   if [ "$N" -lt 10200 ]; then opt="$opt --without-readline"; export PATH=$PATH:.; fi
   for n in tcl tk; do s=$(find /usr/lib -name ${n}Config.sh | head -1); if [ -n "$s" ]; then opt="$opt --with-$n-config=$s"; fi; done
   if [ "$N" -ge 20000 ]; then export F77=gfortran FC=gfortran; jobs=-j4; else jobs=; fi
@@ -109,7 +109,7 @@ build)
   tail -n 24 $O/start.log
   if [ $code -ne 0 ]; then
     grep -a -nE 'error:|undefined reference|\*\*\*|Error' $O/make.log | head -20; tail -n 20 $O/make.log $O/start.log
-    R_HOME=$B RHOME=$B gdb -batch -ex 'run --vanilla < /tmp/start.R' -ex bt -ex 'info registers eip esp' -ex 'x/6i $pc' $B/bin/R.bin 2>&1 | tail -n 45
+    R_HOME=$B valgrind $B/bin/R.bin --vanilla < /tmp/start.R 2>&1 | head -n 60
     say STOP "make: $(grep -a -E 'error:|undefined reference|\*\*\*' $O/make.log | head -1)"; exit 1
   fi
   say BUILT yes
@@ -140,8 +140,11 @@ examples)
     count E
     for s in $B/tests/Examples/*-Ex.R; do
       p=${s##*/}; p=${p%-Ex.R}
-      if [ -e $B/tests/Examples/$p-Ex.Rout ]; then say EXAMPLES "$p|ok"; continue; fi
-      say EXAMPLES "$p|stopped|$(why $B/tests/Examples/$p-Ex.Rout.fail 2> /dev/null)"
+      # Old releases leave the output of a failing run under its usual name, and only make's log tells.
+      r=$B/tests/Examples/$p-Ex.Rout
+      if [ -e $r ] && ! grep -a -q "\[$p-Ex.Rout\] \(Error\|Alarm\|Segm\)" $log; then say EXAMPLES "$p|ok"; continue; fi
+      if [ -e $r.fail ]; then r=$r.fail; fi
+      say EXAMPLES "$p|stopped|$(why $r 2> /dev/null)|$(tail -n 3 $r 2> /dev/null | tr '\n' ' ' | cut -c1-200)"
       start=$SECONDS; goon $B/tests/Examples $p-Ex.R $O/$p-Ex.goon.txt; code=$?
       say EXAMPLES "$p|once more, going on after errors|exit $code, $((SECONDS - start)) s, $(grep -a -c '^Error' $O/$p-Ex.goon.txt) errors"
     done
@@ -169,8 +172,15 @@ examples)
 tests)
   log=$O/tests.log; export TEST_MC_CORES=4
   cd $B/tests 2> /dev/null || { say NOTE "no folder tests"; exit 0; }
-  goals=$(cat Makefile Makefile.common 2> /dev/null | sed -n 's/^\(test-[A-Za-z0-9_-]*\):.*/\1/p' | sort -u |
-    grep -v -E '^test-(Examples|Internet|[Aa]ll|Packages|Recommended|BasePackages|Examples-.*)' | tr '\n' ' ')
+  # What check-all runs, without the examples, the internet and the packages' checks. R before 2.0 or so has no such
+  # list: then every goal test-..., without the checks of the help pages and those under gctorture().
+  devel=$(echo 'print-devel-tests: ; @echo $(all-devel-tests)' | make -s -f Makefile -f - print-devel-tests 2> /dev/null)
+  if [ -n "$devel" ]; then
+    goals="test-Specific test-Reg"; for g in $devel; do [ $g = Packages ] || goals="$goals test-$g"; done
+  else
+    goals=$(cat Makefile Makefile.common 2> /dev/null | sed -n 's/^\(test-[A-Za-z0-9_-]*\):.*/\1/p' | sort -u |
+      grep -v -i -E '^test-(Examples|Internet|all|Packages|Recommended|Base|Specific-|Gct|Vgct|codoc|undoc|FF|Doc|S3)' | tr '\n' ' ')
+  fi
   say NOTE "goals: $goals"
   for g in $goals; do timed "$g" 2400 $log make -k $g; done
   # The tests in the packages' own folders, as tools::testInstalledPackage() runs them.
@@ -191,7 +201,10 @@ tests)
   fi
   grep -a -E '\*\*\*|Error [0-9]|Alarm clock' $log | sort | uniq -c | sort -rn | head -40
   count T
-  for f in $(find $B/tests /w/own -name '*.Rout.fail' | grep -v /Examples/); do
+  for f in $(grep -a -o '\*\*\* \[[A-Za-z0-9_.-]*[.]Rout\]' $log | sed 's/.*\[//; s/\]//' | sort -u); do
+    if [ -e $B/tests/$f ] && [ ! -e $B/tests/$f.fail ]; then cp $B/tests/$f $B/tests/$f.fail; fi
+  done
+  for f in $(find $B/tests /w/own -name '*.Rout.fail' 2> /dev/null | grep -v /Examples/); do
     say FAIL "${f#$B/}|$(why $f)"
     s=${f%.Rout.fail}.R; if [ ! -e "$s" ]; then s=$(echo ${f%.Rout.fail}.[Rr]*); fi
     if [ -e "$s" ]; then

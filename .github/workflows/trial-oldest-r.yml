@@ -32,10 +32,13 @@ jobs:
           # - { r: 2.2.1, on: lenny }
           # - { r: 1.9.1, on: lenny }
           - { r: 1.7.1, on: lenny_i386 }
+          - { r: 1.7.1, on: lenny }
           - { r: 1.4.1, on: lenny_i386 }
-          # - { r: 1.0.0, on: lenny_i386 }
+          - { r: 1.4.1, on: lenny }
+          - { r: 1.0.0, on: lenny_i386 }
           - { r: 1.2.3, on: lenny_i386 }
-          # - { r: 0.90.1, on: lenny_i386 }
+          - { r: 1.2.3, on: lenny }
+          - { r: 0.90.1, on: lenny_i386 }
           # - { r: 0.65.1, on: lenny_i386 }
           - { r: 0.62.4, on: lenny_i386 }
           # - { r: "0.49", on: lenny_i386 }
