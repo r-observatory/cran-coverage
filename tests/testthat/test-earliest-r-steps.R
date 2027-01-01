@@ -42,7 +42,7 @@ test_that("a package whose examples stop has its help pages run one by one, and 
   got <- container_step("examples", "1.3.1", files, plain_r)
   expect_identical(got$status, 0L, info = got$log)
   expect_identical(got$facts, c("examples\tbase\tstopped: Error in f() : no Execution halted ", "pages\tbase\t2 of 4", "examples\tmva\tok"))
-  expect_identical(got$failed, "base-Ex.Rout.fail")
+  expect_identical(got$failed, c("base-Ex.Rout.fail", "base-p0002.Rout", "base-p0003.Rout"))
   expect_true("gcov-examples.txt.gz" %in% got$out)
 })
 
@@ -53,6 +53,12 @@ test_that("R 0.49 halts at an error, as it says, and goes on: such a page did no
   got <- container_step("examples", "0.49", files, goes_on)
   expect_match(got$facts[1], "^examples\tbase\tstopped")
   expect_identical(got$facts[2], "pages\tbase\t1 of 2")
+  # The line before its first page is such an error itself, as its PostScript device never starts. Each page begins with it.
+  files[[2]] <- c("postscript()", files[[2]])
+  goes_on[2] <- 'grep -E "postscript|stop" <<< "$code" | while read -r f; do echo "Error: no $f" >&2; echo "Execution halted" >&2; done'
+  got <- container_step("examples", "0.49", files, goes_on)
+  expect_identical(got$facts[2], "pages\tbase\t1 of 2")
+  expect_match(got$log, ">>> `b' <<<----- A page Error: no stop()", fixed = TRUE, all = FALSE)
 })
 
 test_that("a run that ends in the middle without an error is no whole run", {

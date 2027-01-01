@@ -62,18 +62,22 @@ why() { LC_ALL=C grep -a -m1 -A2 -E '^Error|Execution halted|[Ss]egfault|Alarm c
 page='^### \* [^<]|^##+--- >>>'
 # bypage <package> <package-Ex.R>: each help page's examples in an R of their own, so that a page that fails or crashes
 # costs only itself. A page ended well if R ended with code 0 after the page's last line. R 0.49 says that it halts at
-# an error, and goes on.
+# an error, and goes on. It says so in the common beginning of all pages already, as its PostScript device doesn't start:
+# such a page ended well if nothing more failed.
 bypage() {
-  local f all=0 ok=0 code start=$SECONDS
+  local f all=0 ok=0 begun=0 code start=$SECONDS
   rm -rf /w/pages; mkdir -p /w/pages/run
   perl /w/scripts/earliest_r_pages.pl "$2" /w/pages || stop "could not cut $2 into pages"
   cd /w/pages/run || exit 1
+  if before 0.50; then begun=$(perl -ne 'last if /^##+--- >>>/; print' "$2" | $B/bin/R $quiet 2>&1 | grep -a -c 'Execution halted'); fi
   for f in ../p*.R; do
     [ -e "$f" ] || continue
     all=$((all + 1)); rm -f page.end
     $B/bin/R $quiet < "$f" > page.Rout 2>&1; code=$?
-    if [ $code -eq 0 ] && [ -e page.end ] && ! grep -a -q 'Execution halted' page.Rout; then ok=$((ok + 1)); else
-      echo "$1, exit $code: $(grep -m1 -E "$page" "$f") $(why page.Rout)" | tee -a $O/pages-failed.log | cut -c1-300
+    if [ $code -eq 0 ] && [ -e page.end ] && [ "$(grep -a -c 'Execution halted' page.Rout)" -eq "$begun" ]; then ok=$((ok + 1)); else
+      cp page.Rout "$O/failed/$1-$(basename "$f" .R).Rout"
+      LC_ALL=C awk -v n="$begun" 'n > 0 { if (/Execution halted/) n--; next } 1' page.Rout > page.own
+      echo "$1, exit $code: $(grep -m1 -E "$page" "$f") $(why page.own)" | tee -a $O/pages-failed.log | cut -c1-300
     fi
   done
   if [ $all -eq 0 ]; then stop "no help page with examples in $2"; fi

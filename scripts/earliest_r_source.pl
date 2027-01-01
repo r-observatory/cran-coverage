@@ -1,9 +1,10 @@
 # Changes the unpacked source of an early release of R where Debian 5 needs it, and prints each file it changed and why:
 #   perl scripts/earliest_r_source.pl <release> <folder>
 # The releases that need a change are those of the 89 whose source has the text and is compiled with it. Every file is
-# looked at first: if one doesn't have its text as often as it should, this stops and changes none. No change adds or
-# takes a line, so none moves what gcov counts. It runs in the container, which has Perl and no R. config.guess and
-# config.sub are replaced by scripts/earliest_r.sh.
+# looked at first: if one doesn't have its text as often as it should, this stops and changes none. A change only lets old
+# code build or run on a newer system. What is R's own fault stays, and is measured as it shipped. No change adds or takes
+# a line, so none moves what gcov counts. It runs in the container, which has Perl and no R. config.guess and config.sub
+# are replaced by scripts/earliest_r.sh.
 use strict;
 use warnings;
 
@@ -29,10 +30,6 @@ my @changes = (
    'the parser that yacc wrote declares malloc() as the system does'],
   ['src/main/bind.c', '0.63.2', '0.63.2', 'EnsureString', 'BindEnsureString',
    'its own EnsureString() has another name than the one that the headers declare', 5],
-  # A fault of R 0.49 itself. It stops at the first character without a code in its own font files, so that no
-  # PostScript device starts, and R's run of the examples begins with one. R 0.50 reads on, by this same change.
-  ['src/unix/PostScript.c', '0.49', '0.49', 'if(nchar < 0) return 0;', 'if(nchar < 0) return 1;',
-   'the PostScript device starts, as in R 0.50'],
   ['src/graphics/graphics.c', '0.61.2', '0.61.3', "<=0;\\t\\t(ns,nu)=(%d,%d);\n", "<=0;\\t\\t(ns,nu)=(%d,%d);\\n\\\n",
    'gcc 4 takes no string that goes on over the end of a line'],
   # Since Perl 5.10 \k begins a name in a pattern, and is no k. This file then doesn't load, and R 1.4.0 to 1.6.2 make

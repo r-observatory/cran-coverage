@@ -21,24 +21,25 @@ fpu <- c("#ifdef linux", "\t__setfpucw(_FPU_IEEE);", "#endif", "\t__setfpucw(_FP
 dll <- c("typedef int (*DL_FUNC)();", "    retval = (SEXP)fun(args);")
 pasted <- "#define F77_QSYMBOL(x)\t#x ## \"_\""
 names_and_strings <- c(pasted, "#define SHLIB_EXT \".\" ## SHLIBEXT")
-metrics <- c("\tsscanf(p, \"%d\", &nchar);", "\tif(nchar < 0) return 0;", "\tp = SkipToNextKey(p);")
 keyword <- "    $maybe_is_data_set_doc = 1 if($text =~ \"\\\\keyword\\{datasets\\}\");"
 
-test_that("R 0.49 gets its three changes, each on the line that was there", {
+test_that("R 0.49 gets its two changes, each on the line that was there, and keeps its own fault", {
+  # Its PostScript device doesn't start, as it stops at the first character without a code in its font files. R 0.50 has 1 here.
+  metrics <- "\tif(nchar < 0) return 0;"
   root <- source_of(list("src/unix/system.c" = fpu, "src/include/Platform.h.in" = pasted, "src/unix/PostScript.c" = metrics))
   got <- perl("earliest_r_source.pl", "0.49", root)
   expect_identical(got$status, 0L, info = got$log)
-  expect_match(got$log, "^src/(unix/system.c|include/Platform.h.in|unix/PostScript.c)\t")
-  expect_length(got$log, 3L)
+  expect_match(got$log, "^src/(unix/system.c|include/Platform.h.in)\t")
+  expect_length(got$log, 2L)
   expect_identical(lines_of(root, "src/unix/system.c")[c(2, 4)],
                    c("\t{ fpu_control_t cw = _FPU_IEEE; _FPU_SETCW(cw); }", "\t{ fpu_control_t cw = _FPU_DEFAULT; _FPU_SETCW(cw); }"))
   expect_length(lines_of(root, "src/unix/system.c"), length(fpu))
   expect_identical(lines_of(root, "src/include/Platform.h.in"), "#define F77_QSYMBOL(x)\t#x \"_\"")
-  expect_identical(lines_of(root, "src/unix/PostScript.c"), sub("return 0", "return 1", metrics))
+  expect_identical(lines_of(root, "src/unix/PostScript.c"), metrics)
 })
 
 test_that("a release whose source isn't as expected stops, and no file is changed", {
-  files <- list("src/unix/system.c" = fpu, "src/include/Platform.h.in" = pasted, "src/unix/PostScript.c" = metrics)
+  files <- list("src/unix/system.c" = fpu, "src/include/Platform.h.in" = pasted)
   refused <- function(release, files, fault) {
     root <- source_of(files)
     got <- perl("earliest_r_source.pl", release, root)
@@ -46,9 +47,9 @@ test_that("a release whose source isn't as expected stops, and no file is change
     expect_match(got$log, fault, fixed = TRUE, all = FALSE)
     for (f in names(files)) expect_identical(readLines(file.path(root, f)), readLines(textConnection(files[[f]])), info = f)
   }
-  refused("0.49", files[1:2], "R 0.49's source has no src/unix/PostScript.c")
-  refused("0.49", c(files[2:3], list("src/unix/system.c" = fpu[-2])), "'__setfpucw(_FPU_IEEE);' 0 times, not 1")
-  refused("0.49", c(files[1:2], list("src/unix/PostScript.c" = rep(metrics, 2))), "'if(nchar < 0) return 0;' 2 times, not 1")
+  refused("0.49", files[1], "R 0.49's source has no src/include/Platform.h.in")
+  refused("0.49", c(files[2], list("src/unix/system.c" = fpu[-2])), "'__setfpucw(_FPU_IEEE);' 0 times, not 1")
+  refused("0.49", c(files[1], list("src/include/Platform.h.in" = rep(pasted, 2))), "'#x ## \"_\"' 2 times, not 1")
 })
 
 test_that("the file that lists the help pages is read by the Perl of 2007 on as by the one before", {

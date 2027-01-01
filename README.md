@@ -406,11 +406,13 @@ same lines: what R's examples ran (`compiled_examples_pct`), what R's tests ran
 - **Whose code is whose.** As for the later releases, with the folders that R had
   then: `src/math`, `src/applc`, `src/appl.c` and `src/graphics` go to base as well.
   Up to 0.61.3 R came with the same code in Fortran and in C. Only the C was
-  compiled, and only it is counted.
+  compiled, and only it is counted. In 19 releases gcov names some lines that bison or
+  yacc wrote after a file that isn't in R's archive, such as `y.tab.c`; these lines, at
+  most 0.4 % of a release's, are left out.
 - **Changes to R's source.** `scripts/earliest_r_source.pl` has all of them, each with
   its releases and the reason. They let old code be built and run by gcc 4.3, Perl
-  5.10 and a 64-bit system. One mends a fault of R 0.49 itself, whose PostScript
-  device, in which its examples draw, doesn't start; R 0.50 has the same change. None
+  5.10 and a 64-bit system, and mend nothing of R itself. So R 0.49 is measured with
+  a PostScript device, in which its examples draw, that never starts. No change
   adds or takes away a line that gcov counts. If a text to change isn't there just as often
   as expected, the release stops before the build.
 - **What stops a run.** A release whose R did no more than start; a package of which
