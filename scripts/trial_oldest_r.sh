@@ -53,7 +53,7 @@ packages)
   core="build-essential gfortran perl bison file autotools-dev texinfo groff-base less zip unzip locales procps
     libncurses5-dev libx11-dev libxt-dev libxmu-dev x11proto-core-dev zlib1g-dev libbz2-dev libpcre3-dev xvfb xauth xfonts-base"
   case $IMG in
-    lenny*) core="$core libreadline5-dev"; more="tcl8.4-dev tk8.4-dev libpng12-dev libjpeg62-dev libtiff4-dev libcairo2-dev libpango1.0-dev libicu-dev" ;;
+    lenny*) if [ "$N" -ge 10200 ]; then core="$core libreadline5-dev"; fi; more="gdb tcl8.4-dev tk8.4-dev libpng12-dev libjpeg62-dev libtiff4-dev libcairo2-dev libpango1.0-dev libicu-dev" ;;
     squeeze*) core="$core libreadline-dev"; more="tcl8.5-dev tk8.5-dev libpng12-dev libjpeg62-dev libtiff4-dev libcairo2-dev libpango1.0-dev libicu-dev liblzma-dev" ;;
     *) core="$core libreadline-dev"; more="tcl8.5-dev tk8.5-dev libpng12-dev libjpeg8-dev libtiff5-dev libcairo2-dev libpango1.0-dev libicu-dev liblzma-dev" ;;
   esac
@@ -109,9 +109,7 @@ build)
   tail -n 24 $O/start.log
   if [ $code -ne 0 ]; then
     grep -a -nE 'error:|undefined reference|\*\*\*|Error' $O/make.log | head -20; tail -n 20 $O/make.log $O/start.log
-    grep -n -A25 'size of int' config.log | head -60
-    grep -n -B6 -A3 'Rgzconn;\|struct gzconn {' -r src/include src/main --include='*.[ch]' | head -60
-    grep -n 'ZLIB\|BZLIB' src/include/config.h
+    R_HOME=$B RHOME=$B gdb -batch -ex 'run --vanilla < /tmp/start.R' -ex bt -ex 'info registers eip esp' -ex 'x/6i $pc' $B/bin/R.bin 2>&1 | tail -n 45
     say STOP "make: $(grep -a -E 'error:|undefined reference|\*\*\*' $O/make.log | head -1)"; exit 1
   fi
   say BUILT yes

@@ -8,8 +8,8 @@ over the objects; only files of R's source count, and none under tests/. The pac
 import collections, gzip, os, re, sys
 
 out, listing, version, image = sys.argv[1:5]
-# R 0.49 to 0.62 or so have src/math and src/applc for src/nmath and src/appl, and src-c in a package for src.
-CORE = ("src/main/", "src/nmath/", "src/appl/", "src/unix/", "src/math/", "src/applc/")
+# R 0.49 to 0.62 or so have src/math, src/applc and src/graphics for what is later in src/nmath, src/appl and src/main, and src-c in a package for src.
+CORE = ("src/main/", "src/nmath/", "src/appl/", "src/unix/", "src/math/", "src/applc/", "src/graphics/")
 LINE = re.compile(r"\s*([0-9]+|#####|=====|-)\*?:\s*(\d+):")
 shipped = {re.sub(r"^(\./)?[^/]+/", "", n.rstrip("\n")) for n in open(listing, errors="replace")}
 
