@@ -1,7 +1,7 @@
 # Changes the unpacked source of an early release of R where Debian 5 needs it, and prints each file it changed and why:
 #   perl scripts/earliest_r_source.pl <release> <folder>
 # The releases that need a change are those of the 89 whose source has the text and is compiled with it. Every file is
-# looked at first: if one doesn't have its text just once, this stops and changes none. No change adds or takes a line, so
+# looked at first: if one doesn't have its text as often as it should, this stops and changes none. No change adds or takes a line, so
 # none moves what gcov counts. It runs in the container, which has Perl and no R. config.guess and config.sub are
 # replaced by scripts/earliest_r.sh.
 use strict;
@@ -10,7 +10,8 @@ use warnings;
 # A release as one number: 0.50-a4 is 5000, 1.4.1 is 10401.
 sub number { my ($a, $b, $c) = $_[0] =~ /^(\d+)\.(\d+)(?:\.(\d+))?/; 10000 * $a + 100 * $b + ($c || 0) }
 
-# Each: the file, the first and the last release that needs it, the text, what takes its place, and why.
+# Each: the file, the first and the last release that needs it, the text, what takes its place, why, and how often the
+# text is there, once if nothing is said.
 my $fpu = 'the floating point mode is set by the macro of glibc 2.1, as the function of glibc 2.0 is gone';
 my $paste = 'gcc 4 does not paste a name and a string together';
 my @changes = (
@@ -34,13 +35,17 @@ my @changes = (
   ['share/perl/R/Rdtools.pm', '1.4', '1.6.2', '"\\\\keyword\{datasets\}"', '"keyword\{datasets\}"',
    'Perl 5.10 reads the pattern as older ones did'],
   ['src/include/Rconnections.h', '1.7.0', '1.7.1', '#ifdef _ZLIB_H', '#if defined(_ZLIB_H) || defined(ZLIB_H)',
-   'it also knows zlib 1.2 by its header']);
+   'it also knows zlib 1.2 by its header'],
+  # Two releases have Fortran that g77 took and gfortran does not.
+  (map { ["src/library/modreg/src/$$_[0].f", '0.63', '0.63', "\n&     ", "\n     &", 'a line goes on by & in the sixth column, not the first', $$_[1]] }
+    ['qsbart', 7], ['sbart', 12], ['sgram', 11], ['sinerp', 3], ['sslvrg', 9], ['stxwx', 1]),
+  ['src/library/modreg/src/bvalue.f', '0.64', '0.64', "\n\f\n", "\n\n", 'a line with a page break alone is empty']);
 
 my ($release, $root) = @ARGV;
 my $n = number($release);
 my (%text, %why, @wrong);
 for my $change (@changes) {
-  my ($file, $first, $last, $from, $to, $why) = @$change;
+  my ($file, $first, $last, $from, $to, $why, $times) = @$change;
   next if $n < number($first) || $n > number($last) || ($first eq $last && $release ne $first);
   if (!exists $text{$file}) {
     if (!-e "$root/$file") { push @wrong, "R $release\'s source has no $file"; next }
@@ -49,10 +54,10 @@ for my $change (@changes) {
     $text{$file} = <$in>;
   }
   my $found = () = $text{$file} =~ /\Q$from\E/g;
-  if ($found != 1) {
-    push @wrong, "R $release\'s $file has '" . join(' ', split ' ', $from) . "' $found times, not once";
+  if ($found != ($times || 1)) {
+    push @wrong, "R $release\'s $file has '" . join(' ', split ' ', $from) . "' $found times, not " . ($times || 1);
   } else {
-    $text{$file} =~ s/\Q$from\E/$to/;
+    $text{$file} =~ s/\Q$from\E/$to/g;
     push @{$why{$file}}, $why;
   }
 }

@@ -45,8 +45,8 @@ test_that("a release whose source isn't as expected stops, and no file is change
     for (f in names(files)) expect_identical(readLines(file.path(root, f)), readLines(textConnection(files[[f]])), info = f)
   }
   refused("0.49", files[1:2], "R 0.49's source has no src/unix/PostScript.c")
-  refused("0.49", c(files[2:3], list("src/unix/system.c" = fpu[-2])), "'__setfpucw(_FPU_IEEE);' 0 times, not once")
-  refused("0.49", c(files[1:2], list("src/unix/PostScript.c" = rep(metrics, 2))), "'if(nchar < 0) return 0;' 2 times, not once")
+  refused("0.49", c(files[2:3], list("src/unix/system.c" = fpu[-2])), "'__setfpucw(_FPU_IEEE);' 0 times, not 1")
+  refused("0.49", c(files[1:2], list("src/unix/PostScript.c" = rep(metrics, 2))), "'if(nchar < 0) return 0;' 2 times, not 1")
 })
 
 test_that("the file that lists the help pages is read by the Perl of 2007 on as by the one before", {
@@ -68,7 +68,7 @@ test_that("a change is made in the releases that need it, and in no other", {
     sub("\t.*$", "", got$log)
   }
   names_and_strings <- c(pasted, "#define SHLIB_EXT \".\" ## SHLIBEXT")
-  expect_identical(changed("0.64", list("src/include/Platform.h.in" = names_and_strings)), "src/include/Platform.h.in")
+  expect_identical(changed("0.64.1", list("src/include/Platform.h.in" = names_and_strings)), "src/include/Platform.h.in")
   expect_identical(changed("0.90.1", list("src/include/Rconfig.h.in" = names_and_strings)), "src/include/Rconfig.h.in")
   expect_identical(changed("1.1.1", list("src/include/config.h.in" = names_and_strings)), "src/include/config.h.in")
   expect_identical(changed("1.2", list("src/include/Defn.h" = pasted)), "src/include/Defn.h")
@@ -89,6 +89,25 @@ test_that("a string that goes on over the end of a line ends each line for the c
                       list("src/unix/system.c" = fpu, "src/include/Platform.h.in" = pasted)))
   expect_identical(perl("earliest_r_source.pl", "0.61.2", root)$status, 0L)
   expect_identical(lines_of(root, file), c("\tprintf(\"ndiv= %d <=0;\\t\\t(ns,nu)=(%d,%d);\\n\\", "\t dx=%g\\n\","))
+})
+
+test_that("Fortran that only g77 takes is laid out as gfortran wants it, each line as long as it was", {
+  # R 0.63 goes on with a line by & in the first column, and has as many such lines as were counted in its source.
+  more <- c(qsbart = 7, sbart = 12, sgram = 11, sinerp = 3, sslvrg = 9, stxwx = 1)
+  file <- sprintf("src/library/modreg/src/%s.f", names(more))
+  text <- lapply(more, function(n) c("      call a(b,", rep("&     c,", n), "&     d)", "      a = b & c")[-2])
+  old <- list("src/unix/system.c" = fpu, "src/include/Platform.h.in" = pasted)
+  root <- source_of(c(stats::setNames(text, file), old))
+  got <- perl("earliest_r_source.pl", "0.63", root)
+  expect_identical(got$status, 0L, info = got$log)
+  for (i in seq_along(more)) expect_identical(lines_of(root, file[i]), c("      call a(b,", rep("     &c,", more[i] - 1), "     &d)", "      a = b & c"))
+  text[[1]] <- text[[1]][-2]
+  root <- source_of(c(stats::setNames(text, file), old))
+  expect_match(perl("earliest_r_source.pl", "0.63", root)$log, "qsbart.f has .* 6 times, not 7", all = FALSE)
+
+  root <- source_of(list("src/include/Platform.h.in" = c(pasted, "\".\" ## SHLIBEXT"), "src/library/modreg/src/bvalue.f" = c("      end", "\f", "      b = 1")))
+  expect_identical(perl("earliest_r_source.pl", "0.64", root)$status, 0L)
+  expect_identical(lines_of(root, "src/library/modreg/src/bvalue.f"), c("      end", "", "      b = 1"))
 })
 
 #' The files earliest_r_pages.pl makes of a package's examples in `lines`, as one list of lines per page.

@@ -79,6 +79,11 @@ bypage() {
   echo "pages-$1 $((SECONDS - start)) 0" | tee -a $O/steps.tsv
 }
 
+stop_build() {
+  LC_ALL=C grep -a -n -B3 -E 'error:|^Error|undefined reference|[*][*][*]' $O/make.log | head -n 60; tail -n 20 $O/start.log 2> /dev/null
+  stop "$1"
+}
+
 build() {
   local f n s opt='' jobs='' flags='-O0 -w -D_Xconst=const' alarm
   mkdir -p $O/failed; : > $O/facts.tsv; : > $O/steps.tsv
@@ -90,6 +95,8 @@ build() {
     for f in $(find . -name config.guess -o -name config.sub); do
       cp "/usr/share/misc/${f##*/}" "$f"; fact change "${f#./}" "Debian's own, which knows amd64"
     done
+    # It compiles mva with a header that it has, but not in the folder where it looks.
+    if [ "$V" = 0.50-a4 ]; then mkdir -p include; cp src/include/f2c.h include/; fact change include/f2c.h "a copy of its own src/include/f2c.h"; fi
     flags="$flags -rdynamic -fPIC"
     for n in f77 g77; do ln -sf gfortran /usr/local/bin/$n; done
   else
@@ -126,16 +133,16 @@ build() {
   echo "configure$opt"
   timed configure 900 $O/configure.log ./configure $opt || { tail -n 30 $O/configure.log; stop "configure failed"; }
   touch /tmp/with-gcov
-  timed make 2400 $O/make.log make $jobs || { [ -n "$jobs" ] && timed make-again 1200 $O/make.log make; }
+  # The makefiles of that time are not all made for several jobs. What such a make could not do is then done by one.
+  timed make 2400 $O/make.log make $jobs || { [ -n "$jobs" ] && timed make-again 1200 $O/make.log make; } || stop_build "make failed"
 
   # R must have calculated, not only ended with code 0.
   forget
   printf 'cat("R did", 6 * 7, "\\n")\nv <- version\ncat("This is R", v$major, v$minor, "\\n")\n' > /tmp/start.R
   limit 120 bash -c "$B/bin/R $quiet < /tmp/start.R" > $O/start.log 2>&1
-  if ! grep -q '^R did 42' $O/start.log; then
-    LC_ALL=C grep -a -nE 'error:|undefined reference|\*\*\*|Error' $O/make.log | head -20; tail -n 20 $O/make.log $O/start.log
-    stop "it was not built, or does nothing"
-  fi
+  if ! grep -q '^R did 42' $O/start.log; then stop_build "it was not built, or does nothing"; fi
+  # Old makefiles go on after a package that did not compile.
+  if [ -z "$jobs" ] && LC_ALL=C grep -a -q '[*][*][*] \[.*[.]s\{0,1\}o\]' $O/make.log; then stop_build "a part of it was not compiled"; fi
   fact system version "$(sed -n 's/^This is R \([^ ]*\) \([^ ]*\).*/\1.\2/p' $O/start.log)"
   count start
   # Each R that a check starts is ended after a time, 15 minutes or 2, so that one that hangs costs no more than itself.
