@@ -56,10 +56,16 @@ test_that("R 0.49 halts at an error, as it says, and goes on: such a page did no
 })
 
 test_that("a run that ends in the middle without an error is no whole run", {
-  # R 0.61 does this.
+  # R 0.61 does this: it takes all after a quote for one string, writes that out with + for a prompt, and ends at the
+  # end of the file with code 0.
   files <- list("Makefile" = makefile("test-Examples:", "    bin/R < etc/Examples-test/All-Ex.R > etc/Examples-test/All-Ex.Rout"),
-                "etc/Examples-test/All-Ex.R" = c(page("a", "a()"), page("b", "q()"), page("c", "c()")))
-  ends <- c('sed "/q()/q" <<< "$code"', 'if [[ "$code" == *page.end* && "$code" != *"q()"* ]]; then echo ended > page.end; fi')
+                "etc/Examples-test/All-Ex.R" = c(page("a", "a()"), page("b", "\"b"), page("c", "c()")))
+  reads_on <- c('awk \'/"b/ { open = 1 } { print (open ? "+ " : "> ") $0 }\' <<< "$code"',
+                'if [[ "$code" == *page.end* && "$code" != *\'"b\'* ]]; then echo ended > page.end; fi')
+  expect_identical(container_step("examples", "0.61", files, reads_on)$facts,
+                   c("examples\tbase\tstopped: before its last help page", "pages\tbase\t2 of 3"))
+  ends <- c('sed "/q()/q; s/^/> /" <<< "$code"', 'if [[ "$code" == *page.end* && "$code" != *"q()"* ]]; then echo ended > page.end; fi')
+  files[[2]] <- c(page("a", "a()"), page("b", "q()"), page("c", "c()"))
   expect_identical(container_step("examples", "0.61", files, ends)$facts,
                    c("examples\tbase\tstopped: before its last help page", "pages\tbase\t2 of 3"))
 })

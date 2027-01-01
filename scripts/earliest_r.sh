@@ -183,9 +183,10 @@ examples() {
     p=${s##*/}; p=${p%-Ex.R}; if [ "$p" = All ]; then p=base; fi
     # Old releases leave the output of a run that failed under its usual name, and only make's log tells.
     r=${s%.R}.Rout; if [ ! -e $r ] && [ -e ${s%.R}.out ]; then r=${s%.R}.out; fi
-    # R 0.61 can end in the middle with code 0. Its output then lacks the line that begins the last help page.
+    # R 0.61 can end in the middle with code 0. It writes out all that it reads after the prompt, and the line that begins
+    # the last help page is then missing, or has a + for a prompt, as part of a text that began long before.
     last=$(grep -E "$page" "$s" | tail -n 1)
-    if [ -e $r ] && LC_ALL=C grep -a -q -F -e "$last" $r &&
+    if [ -e $r ] && LC_ALL=C grep -a -q -F -e "> $last" $r &&
       ! LC_ALL=C grep -a -q "\[[^]]*${r##*/}\] \(Error\|Alarm\|Segm\|Abort\)" $log &&
       ! { before 0.50 && grep -q 'Execution halted' $log; }; then
       fact examples "$p" ok; continue
