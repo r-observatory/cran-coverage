@@ -5,8 +5,6 @@ name: Compiled code that R's examples ran
 # release, so nothing is measured again. Without publish the run only prints them.
 # See "Coverage of R's own packages" in README.md.
 on:
-  push:
-    branches: [compiled-by-examples]
   workflow_dispatch:
     inputs:
       releases:
@@ -39,7 +37,7 @@ jobs:
         id: list
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          ASKED: ${{ inputs.releases || '3.0.0 3.1.2 3.1.3 3.2.0' }}
+          ASKED: ${{ inputs.releases }}
         run: |
           set -euo pipefail
           SHARD_INDEX=base-r
@@ -99,27 +97,6 @@ jobs:
           with_retries 3 30 gh release download "$INTERNAL_TAG" --pattern "base-r-raw-$RELEASE.tar.gz" --pattern "$SHARD_ASSET" --dir kept --clobber
           tar -xzf "kept/base-r-raw-$RELEASE.tar.gz" -C kept coverage-examples.rds coverage-tests.rds
           Rscript scripts/compiled_by_examples.R read kept "kept/$SHARD_ASSET" "out/$RELEASE.csv"
-      - name: Trial only, each compiled file
-        env:
-          RELEASE: ${{ matrix.release }}
-        run: |
-          cat > trial.R <<'EOF'
-          for (s in c("config.R", "coverage.R", "export.R", "base_r.R", "compare_base_r.R", "compiled_by_examples.R")) source(file.path("scripts", s))
-          told <- FALSE
-          f <- withCallingHandlers(compiled_from_kept("kept", list.files("kept", "[.]db$", full.names = TRUE)), warning = function(w) {
-            if (!told) for (k in sys.calls()) cat("CALL|", substr(paste(deparse(k), collapse = " "), 1, 160), "\n")
-            told <<- TRUE
-          })
-          cov <- readRDS("kept/coverage-tests.rds")
-          file <- covr:::display_name(cov)
-          n <- table(file[is.na(base_r_owner(file))])
-          n <- n[grepl("[.](c|h|y|cc|cpp|f)$", names(n))]
-          cat(sprintf("UNOWNED|%s|%s|%d\n", Sys.getenv("RELEASE"), names(n), as.integer(n)), sep = "")
-          g <- grepl("gramRd|gramLatex|gram[.]|parseRd|parseLatex", file)
-          k <- table(file[g])
-          cat(sprintf("GRAM|%s|%s|%d\n", Sys.getenv("RELEASE"), names(k), as.integer(k)), sep = "")
-          EOF
-          Rscript trial.R
       - uses: actions/upload-artifact@v7
         with:
           name: compiled-by-examples-${{ matrix.release }}
