@@ -104,7 +104,7 @@ EARLIEST_R_RELEASES <- c(
 # holds it with what was installed in it, earliest-r-image.tar.zst on the internal release. Every release must be measured
 # in the same image, or its figures can differ by the compiler alone. Empty: no image has been kept yet.
 EARLIEST_R_BASE_IMAGE <- "debian/eol@sha256:3edc0f79ae379a67d37dc007daa3e45ebf3b3b29d9d128d4b50f60de22ef6549"
-EARLIEST_R_IMAGE_SHA256 <- ""
+EARLIEST_R_IMAGE_SHA256 <- "e29af8a0c4d3b028518c6bf79370f7b3da3baf97f58c7369a7da464ec79074b6"
 # R 3.0.0 is measured the same way too, as a check against its published figures. Its rows are never published.
 EARLIEST_R_CHECK <- "3.0.0"
 # Packages that came with these releases and that R no longer has. Their code went into stats in R 1.9.0, but for lqs,
