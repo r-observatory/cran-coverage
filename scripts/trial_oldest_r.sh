@@ -47,14 +47,15 @@ goon() { ( cd "$1" && { echo 'options(error = expression(NULL))'; cat "$2"; } > 
 # that fails or crashes costs only itself. Prints how many there are and how many ended well.
 bypage() {
   rm -rf /w/pages; mkdir -p /w/pages && cd /w/pages || return
-  awk '/^### \* |^##--- >>>/ {n++} {print > sprintf("p%04d.part", n)}' "$1"
+  awk '/^### \* |^##+--- >>>/ {n++} {print > sprintf("p%04d.part", n)}' "$1"
   local f all=0 ok=0
   for f in p*.part; do
     [ $f = p0000.part ] && [ -e p0001.part ] && continue
     cat p0000.part $f 2> /dev/null > page.R; all=$((all + 1))
-    if $B/bin/R $quiet < page.R > page.Rout 2>&1; then ok=$((ok + 1)); else echo "$1 $f $?: $(grep -m1 '^### \*\|^##---' $f) $(why page.Rout)" >> $O/pages-failed.log; fi
+    if $B/bin/R $quiet < page.R > page.Rout 2>&1; then ok=$((ok + 1)); else echo "$1 $f $?: $(grep -m1 -E '^### \*|^##+---' $f) $(why page.Rout)" >> $O/pages-failed.log; fi
   done
   echo "$ok of $all pages ended well"
+  if [ $all -lt 2 ]; then grep -n '^##' "$1" | head -12 >> $O/pages-failed.log; fi
 }
 why() { grep -a -n -m1 -A2 -E '^Error|Execution halted|[Ss]egfault|Alarm clock' "$1" | tr '\n' ' ' | cut -c1-260; }
 
@@ -126,6 +127,7 @@ build)
     say STOP "make: $(grep -a -E 'error:|undefined reference|\*\*\*' $O/make.log | head -1)"; exit 1
   fi
   say BUILT yes
+  if [ "$N" -lt 6500 ]; then find . -name '*eda*' | head -12; fi
   if [ "$N" -ge 20000 ]; then alarm=900; else alarm=120; fi
   # Each R that a check starts is ended after a time, 15 minutes or 2, so that one that hangs costs no more than itself.
   for f in bin/exec/R bin/R.bin bin/R.binary; do
@@ -162,6 +164,7 @@ examples)
       say EXAMPLES "$p|once more, page by page|$got, $((SECONDS - start)) s"
     done
     count E2
+    cat $O/pages-failed.log 2> /dev/null | cut -c1-260 | head -60
   else
     if grep -qs '^test-Examples:' $B/Makefile; then
       mkdir -p $B/etc/Examples-test
