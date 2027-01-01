@@ -54,7 +54,7 @@ jobs:
       - name: Which releases?
         id: plan
         env:
-          ASKED: 1.1 1.1.1
+          ASKED: ''
           BUILD_IMAGE: 'true'
         run: |
           set -euo pipefail
