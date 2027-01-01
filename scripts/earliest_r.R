@@ -186,10 +186,11 @@ earliest_r_faults <- function(x, release) {
   if (length(faults)) sprintf("R %s: %s", release, unname(faults)) else character()
 }
 
-#' Makes one database of the rows of every release in `releases` that the run measured, `out`/earliest-r.db, and one of
-#' R 3.0.0's, the check, `out`/check-3.0.0.db. `raw` holds the releases' files earliest-r-raw-<release>.tar.gz. Gives
-#' why the run must not be published, or nothing.
-earliest_r_collect <- function(releases, raw, out) {
+#' Makes one database of the rows of every release in `releases` that `run`, a run's number, measured, `out`/earliest-r.db,
+#' and one of R 3.0.0's, the check, `out`/check-3.0.0.db. Beside the rows, the table earliest_r_measured says for each
+#' release which run measured it, in which image, and which tests failed. The merge into the public database leaves it
+#' out. `raw` holds the releases' files earliest-r-raw-<release>.tar.gz. Gives why the run must not be published, or nothing.
+earliest_r_collect <- function(releases, raw, out, run) {
   dir.create(out, showWarnings = FALSE, recursive = TRUE)
   files <- file.path(out, c("earliest-r.db", sprintf("check-%s.db", EARLIEST_R_CHECK)))
   unlink(files)
@@ -209,20 +210,33 @@ earliest_r_collect <- function(releases, raw, out) {
       next
     }
     faults <- c(faults, earliest_r_faults(x, r))
+    named <- function(kind) unique(x$facts$name[x$facts$kind == kind])
+    failed <- c(sub("^tests/", "", named("failed")), sprintf("check of %s", named("recommended-failed")))
+    image <- c(x$facts$value[x$facts$kind == "system" & x$facts$name == "image"], NA)[1]
     con <- open_db(files[if (r == EARLIEST_R_CHECK) 2L else 1L])
     upsert_coverage(con, x$summary, NULL, NULL)
+    DBI::dbWriteTable(con, "earliest_r_measured", append = TRUE, value = data.frame(
+      version = r, run = run, image_sha256 = image, failed_tests = paste(failed, collapse = ", "), stringsAsFactors = FALSE))
     DBI::dbDisconnect(con)
   }
   faults
 }
 
+#' The table earliest_r_measured of a database, or an empty one.
+earliest_r_measured <- function(con) {
+  if (DBI::dbExistsTable(con, "earliest_r_measured")) return(DBI::dbReadTable(con, "earliest_r_measured"))
+  data.frame(version = character(), run = character(), image_sha256 = character(), failed_tests = character(), stringsAsFactors = FALSE)
+}
+
 #' Puts a run's rows into the shard that holds all these releases, a new one when it isn't there. A release's rows take
-#' the place of all that it had. Stops, and changes nothing, at a row that doesn't belong in it. A shard that has these
-#' very rows is left as it is, so that it needn't be sent again. Gives the releases.
+#' the place of all that it had. Stops, and changes nothing, at a row that doesn't belong in it, when the shard would hold
+#' releases of two images, and when it has rows of a newer run for one of these releases. A shard that has these very rows
+#' is left as it is, so that it needn't be sent again. Gives the releases.
 earliest_r_merge <- function(run_db, shard_db) {
   refuse <- function(...) stop(run_db, " ", ..., call. = FALSE)
   run <- DBI::dbConnect(RSQLite::SQLite(), run_db, flags = RSQLite::SQLITE_RO)
   rows <- DBI::dbGetQuery(run, "SELECT * FROM coverage_summary ORDER BY rowid")
+  measured <- earliest_r_measured(run)
   DBI::dbDisconnect(run)
   later <- unique(rows$version[earliest_r_number(rows$version) >= "3.0.0"])
   if (length(later)) refuse("has rows of ", paste(later, collapse = ", "), ", which scripts/base_r.R measures")
@@ -231,20 +245,32 @@ earliest_r_merge <- function(run_db, shard_db) {
   if (!nrow(rows) || !all(rows$catalogue %in% "r" & rows$package %in% c(BASE_R_PACKAGES, EARLIEST_R_GONE))) {
     refuse("has a row that is not of R's own packages, or none at all")
   }
+  releases <- unique(rows$version)
+  image <- unique(measured$image_sha256)
+  if (!setequal(measured$version, releases) || !isTRUE(image > "")) refuse("doesn't say in which image, one for all, its releases were measured")
   con <- open_db(shard_db)
   on.exit(DBI::dbDisconnect(con))
-  releases <- unique(rows$version)
-  has <- "coverage_summary" %in% DBI::dbListTables(con)
-  if (has) {
+  tables <- intersect(c("coverage_summary", "earliest_r_measured"), DBI::dbListTables(con))
+  if ("coverage_summary" %in% tables) {
     there <- DBI::dbGetQuery(con, "SELECT * FROM coverage_summary")
-    text <- function(d) lapply(d[order(d$version, d$package), intersect(names(rows), names(d))], as.character)
-    if (identical(text(there[there$version %in% releases, ]), text(rows))) return(releases)
+    was <- earliest_r_measured(con)
+    kept <- setdiff(there$version, releases)
+    other <- kept[!was$image_sha256[match(kept, was$version)] %in% image]
+    if (length(other)) {
+      refuse("has releases that were measured in another image than ", paste(other, collapse = ", "), " in the shard; measure all in one image")
+    }
+    newer <- releases[which(as.numeric(was$run[match(releases, was$version)]) > as.numeric(measured$run[match(releases, measured$version)]))]
+    if (length(newer)) {
+      refuse("is from run ", measured$run[1], ", and the shard has a newer run's rows of ", paste(newer, collapse = ", "))
+    }
+    text <- function(d, as) lapply(d[do.call(order, unname(d[intersect(c("version", "package"), names(d))])), intersect(names(as), names(d))], as.character)
+    same <- function(old, new) identical(text(old[old$version %in% releases, ], new), text(new, new))
+    if (same(there, rows) && same(was, measured)) return(releases)
   }
   DBI::dbWithTransaction(con, {
-    if (has) {
-      for (r in releases) DBI::dbExecute(con, "DELETE FROM coverage_summary WHERE version = ?", params = list(r))
-    }
+    for (table in tables) for (r in releases) DBI::dbExecute(con, sprintf("DELETE FROM %s WHERE version = ?", table), params = list(r))
     upsert_coverage(con, rows, NULL, NULL)
+    DBI::dbWriteTable(con, "earliest_r_measured", measured, append = TRUE)
   })
   releases
 }

@@ -421,8 +421,9 @@ same lines: what R's examples ran (`compiled_examples_pct`), what R's tests ran
   release that isn't one of the 89; and a row of R 3.0.0 or later, which would take
   the place of one of `base-r.yml`.
 - **The check.** With all 89, R 3.0.0 is measured this way too. Its shares must be
-  within 1.5 points of its published ones, all packages together. Its rows are not
-  published.
+  within 1.5 points of its published ones, all packages together. A share that has no
+  published one yet is named as not compared, and nothing is published until all
+  three are compared. R 3.0.0's rows are not published.
 
 All these releases share one shard, `cran-coverage-shard-earliest-r.db`, as a
 release on GitHub holds 1,000 files at most. What the rows were made of is in a file
@@ -439,8 +440,15 @@ The first line measures all 89 and R 3.0.0, and publishes nothing. `-f releases=
 2.15.3"` measures only these. The last line publishes what that run measured, and
 measures nothing. Look at `earliest-r-summary.md` in between: it has a table of all
 releases, one per package, and each change from a release to the next of 3 points or
-more, or 8 for a package. `-f build_image=true` makes the image anew. Its sum has to
-go into `scripts/config.R` before that run can be published.
+more, or 8 for a package. That table also names the tests of R and the checks of
+recommended packages that failed, which no row has. `-f build_image=true` makes the image
+anew. Its sum has to go into `scripts/config.R` before that run can be published.
+
+A run is published only when it is one of this workflow on `main` that ended well
+(the first one is from the branch `earliest-r-on-b`) and measured R 3.0.0 too, so add
+it to single releases: `-f releases="1.0 3.0.0"`. Publishing stops when the shard would
+then hold releases measured in two images, and when it has rows of a newer run for a
+release of this one.
 
 Like that of `base-r.yml`, the `publish` job waits for any `update.yml` run, and a newer
 one queued behind it can cancel the wait. Then give the last line again. It sends only

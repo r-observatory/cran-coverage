@@ -145,6 +145,7 @@ build() {
   fact system compiler "$(gcc --version | head -1)"
   fact system gcov "$(gcov --version | head -1)"
   fact system locale "$LANG"
+  fact system image "$IMAGE_SHA256"
 
   echo "configure$opt"
   timed configure 900 $O/configure.log ./configure $opt || { tail -n 30 $O/configure.log; stop "configure failed"; }

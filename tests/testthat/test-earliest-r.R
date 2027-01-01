@@ -266,6 +266,26 @@ test_that("a run's rows go into the group's shard, each release's in place of al
   expect_identical(rows_in(first)$version, "1.3")
 })
 
+test_that("the shard holds releases of one image alone, and never an older run's in place of a newer one's", {
+  shard <- earliest_r_run_db(c("1.3", "1.3.1"), run = "10000000002")
+  changed <- function(d) transform(d, compiled_examples_pct = 60)
+  refused <- function(fault, ...) {
+    expect_error(earliest_r_merge(earliest_r_run_db(..., change = changed), shard), fault, fixed = TRUE)
+    expect_identical(rows_in(shard), data.frame(version = c("1.3", "1.3.1"), package = "base", compiled_examples_pct = 50))
+  }
+  refused("were measured in another image than 1.3 in the shard", "1.3.1", run = "10000000003", image = "def")
+  refused("is from run 9999999999, and the shard has a newer run's rows of 1.3.1", c("1.3.1", "2.0.0"), run = "9999999999")
+  refused("doesn't say in which image", "1.3.1", run = "10000000003", image = c(NA_character_))
+  refused("doesn't say in which image", c("1.3.1", "2.0.0"), run = "10000000003", image = c("abc", "def"))
+  # All releases of the shard together can come from another image.
+  earliest_r_merge(earliest_r_run_db(c("1.3", "1.3.1"), changed, run = "10000000003", image = "def"), shard)
+  expect_identical(rows_in(shard)$compiled_examples_pct, c(60, 60))
+  # The same rows again count as the newer run's from then on.
+  earliest_r_merge(earliest_r_run_db("1.3", changed, run = "10000000005", image = "def"), shard)
+  refused <- earliest_r_run_db("1.3", run = "10000000004", image = "def")
+  expect_error(earliest_r_merge(refused, shard), "a newer run's rows of 1.3", fixed = TRUE)
+})
+
 test_that("the merge takes the shard as it is, beside CRAN's packages and R's later releases", {
   # No row here names a covr, as those of covr 3 whose compiled code was not counted, and a package can have no lines run.
   shard <- earliest_r_run_db(c("0.62.4", "1.3.1"), function(d) {
@@ -299,14 +319,18 @@ test_that("a run's results become one set of rows, with the check's apart, and i
   raw <- withr::local_tempdir()
   out <- withr::local_tempdir()
   keep <- function(release, ...) file.copy(earliest_r_raw(release, ...), file.path(raw, sprintf("earliest-r-raw-%s.tar.gz", release)))
-  keep("1.3.1")
+  keep("1.3.1", facts = c("failed\ttests/lm\tError", "recommended-failed\tforeign\tError", "recommended-failed\tforeign\tError"))
   keep("3.0.0")
-  expect_identical(earliest_r_collect(c("1.3.1", "3.0.0"), raw, out), character())
+  expect_identical(earliest_r_collect(c("1.3.1", "3.0.0"), raw, out, run = "77"), character())
   expect_identical(rows_in(file.path(out, "earliest-r.db"))$version, "1.3.1")
   expect_identical(rows_in(file.path(out, "check-3.0.0.db"))$version, "3.0.0")
+  con <- DBI::dbConnect(RSQLite::SQLite(), file.path(out, "earliest-r.db"))
+  on.exit(DBI::dbDisconnect(con))
+  expect_identical(as.list(DBI::dbReadTable(con, "earliest_r_measured")),
+                   list(version = "1.3.1", run = "77", image_sha256 = "abc", failed_tests = "lm, check of foreign"))
 
   keep("1.3", "1.3.1")
-  faults <- earliest_r_collect(c("1.3.1", "1.3", "1.4", "3.0.0"), raw, out)
+  faults <- earliest_r_collect(c("1.3.1", "1.3", "1.4", "3.0.0"), raw, out, run = "77")
   expect_identical(faults, c("R 1.3: it says that it is R 1.3.1", "R 1.4: it was not measured to its end; its job's log says why"))
   # What was measured is there to look at all the same.
   expect_identical(rows_in(file.path(out, "earliest-r.db"))$version, c("1.3", "1.3.1"))

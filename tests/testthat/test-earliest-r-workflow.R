@@ -25,10 +25,10 @@ test_that("only the last job can write, and only when asked to publish", {
 #' release, each a path to copy or text. `artifacts` has the files of each artifact of the run that measured. The stand-in
 #' for gh is as gh 2.45, which the jobs have: it lists no digests, and deletes an old file before it uploads the new one.
 #' An upload of a file that matches `break_upload` then fails, and one of `hold_upload` waits until the folder has a file
-#' `go`. With `no_count` the rows of a shard can't be counted after the first time. With `after`, what this gave for an
+#' `go`. With `no_count` the rows of a shard can't be counted after the first time. `run` is what GitHub says of a run. With `after`, what this gave for an
 #' earlier step, the step runs where that one did. With `background` it is only started.
 earliest_step <- function(job, name, env = character(), out = list(), release = list(), artifacts = list(), break_upload = "", config = "",
-                          hold_upload = "", no_count = FALSE, after = NULL, background = FALSE, envir = parent.frame()) {
+                          hold_upload = "", no_count = FALSE, run = "{}", after = NULL, background = FALSE, envir = parent.frame()) {
   root <- if (is.null(after)) withr::local_tempdir(.local_envir = envir) else after$root
   put <- function(files, dir) for (n in names(files)) {
     dir.create(dirname(file.path(root, dir, n)), recursive = TRUE, showWarnings = FALSE)
@@ -56,6 +56,7 @@ earliest_step <- function(job, name, env = character(), out = list(), release = 
        '  done | jq -s "{assets: .}"', "}",
        'case "$1 $2" in',
        '  "api repos/a/b/releases/tags/internal") assets "{name: \\$n, state: \\"uploaded\\", digest: \\$d}" | jq -r "$4"; exit ;;',
+       '  "api repos/a/b/actions/runs/7") jq -r "$4" <<< "$RUN"; exit ;;',
        '  "api --paginate") ls "$ROOT/artifacts"; exit ;;',
        '  "run download") mkdir -p "$7"; cp "$ROOT/artifacts/$5/"* "$7/"; exit ;;', 'esac',
        'command=$2; shift 3', 'case "$command" in',
@@ -73,7 +74,7 @@ earliest_step <- function(job, name, env = character(), out = list(), release = 
   step <- Filter(function(s) identical(s$name, name), steps)
   stopifnot(length(step) == 1L)
   writeLines(step[[1]]$run, file.path(root, "step.sh"))
-  env <- c(ROOT = root, BREAK_UPLOAD = break_upload, HOLD_UPLOAD = hold_upload, NO_COUNT = if (no_count) "1" else "", INTERNAL_TAG = "internal",
+  env <- c(ROOT = root, BREAK_UPLOAD = break_upload, HOLD_UPLOAD = hold_upload, NO_COUNT = if (no_count) "1" else "", RUN = run, INTERNAL_TAG = "internal",
            GH_REPO = "a/b", MEASURED_BY = "7", GITHUB_RUN_ID = "77", GITHUB_RUN_ATTEMPT = "2", SHARD_INDEX = NA,
            GITHUB_OUTPUT = file.path(root, "output.txt"), GITHUB_STEP_SUMMARY = file.path(root, "summary.md"),
            PATH = paste(file.path(root, "bin"), Sys.getenv("PATH"), sep = ":"), env)
@@ -94,21 +95,25 @@ earliest_step <- function(job, name, env = character(), out = list(), release = 
 }
 
 test_that("the plan has a job for each release asked for, with its file, and refuses any other", {
-  plan <- function(asked, build = "true", ...) earliest_step("plan", "Which releases?", c(ASKED = asked, BUILD_IMAGE = build), ...)
+  plan <- function(asked, build = "true", publish = "false", ...) {
+    earliest_step("plan", "Which releases?", c(ASKED = asked, BUILD_IMAGE = build, PUBLISH = publish), ...)
+  }
   got <- plan("0.49 1.0")
   expect_identical(got$status, 0L, info = got$log)
   expect_identical(got$output[1:2], c('jobs=[{"release":"0.49","archive":"R-0/R-0.49.tgz"},{"release":"1.0","archive":"R-1/R-1.0.0.tgz"}]',
                                       "releases=0.49 1.0"))
   expect_match(got$output[3], "^base_image=debian/eol@sha256:[0-9a-f]{64}$")
   expect_length(strsplit(sub("^releases=", "", plan("")$output[2]), " ")[[1]], 90L)
+  # What is to be published needs the check.
+  expect_identical(plan("1.0", publish = "true")$output[2], "releases=1.0 3.0.0")
   got <- plan("1.0 3.1.0")
   expect_false(got$status == 0L)
   expect_match(got$log, "3.1.0", all = FALSE)
   # Without an image on the release there is nothing to measure in.
-  none <- plan("1.0", "false", config = 'EARLIEST_R_IMAGE_SHA256 <- ""')
+  none <- plan("1.0", build = "false", config = 'EARLIEST_R_IMAGE_SHA256 <- ""')
   expect_false(none$status == 0L)
   expect_match(none$log, "run this with build_image", all = FALSE)
-  expect_identical(plan("1.0", "false", config = 'EARLIEST_R_IMAGE_SHA256 <- "abc"')$output[4], "image_sha256=abc")
+  expect_identical(plan("1.0", build = "false", config = 'EARLIEST_R_IMAGE_SHA256 <- "abc"')$output[4], "image_sha256=abc")
 })
 
 collect <- function(releases, out, ...) {
@@ -142,12 +147,17 @@ test_that("the collection fails when R 3.0.0 measured this way is far from its p
 })
 
 .put_step <- "Put the image, the releases' results and the shard on the internal release"
+.from_step <- "Is it a run to publish?"
 .end_step <- "End what still writes"
 .say_step <- "Say what is missing"
 .shard <- "cran-coverage-shard-earliest-r.db"
-publish <- function(..., envir = parent.frame()) earliest_step("publish", .put_step, ..., envir = envir)
-measured_run <- function(releases, envir = parent.frame()) {
-  c(list("earliest-r.db" = earliest_r_run_db(releases, envir = envir)),
+.shard_3 <- "cran-coverage-shard-base-r-3.0.0.db"
+# R 3.0.0's own shard is on the release too.
+publish <- function(..., release = list(), published = function(d) d, envir = parent.frame()) {
+  earliest_step("publish", .put_step, ..., release = c(stats::setNames(list(earliest_r_run_db("3.0.0", published, envir)), .shard_3), release), envir = envir)
+}
+measured_run <- function(releases, envir = parent.frame(), ...) {
+  c(list("earliest-r.db" = earliest_r_run_db(releases, envir = envir, ...), "check-3.0.0.db" = earliest_r_run_db("3.0.0", envir = envir)),
     stats::setNames(as.list(paste("raw of", releases)), sprintf("earliest-r-raw-%s.tar.gz", releases)))
 }
 image <- list("earliest-r-image" = list("earliest-r-image.tar.zst" = "an image", "earliest-r-image-packages.txt" = "gcc 4.3.2"))
@@ -163,7 +173,7 @@ test_that("the image goes up first, then one file per release, then the shard", 
 })
 
 test_that("a later run adds its releases to the shard, and sends nothing that is there already", {
-  raw <- measured_run(c("0.49", "1.0"))[-1]
+  raw <- measured_run(c("0.49", "1.0"))[-(1:2)]
   there <- c(stats::setNames(list(earliest_r_run_db(c("0.49", "1.0"))), .shard), raw, image[[1]])
   got <- publish(out = measured_run(c("1.0", "2.0.0")), release = there, artifacts = image, config = its_sum)
   expect_identical(got$status, 0L, info = got$log)
@@ -189,24 +199,66 @@ test_that("nothing is uploaded for another image, a shard that can't be read or 
           release = stats::setNames(list("no database"), .shard))
   # Without the shard, this run's would hold 1.0 alone.
   refused("lacks cran-coverage-shard-earliest-r.db, but has results of other releases: earliest-r-raw-0.49.tar.gz earliest-r-raw-2.0.0.tar.gz",
-          out = run, config = its_sum, release = measured_run(c("0.49", "1.0", "2.0.0"))[-1])
+          out = run, config = its_sum, release = measured_run(c("0.49", "1.0", "2.0.0"))[-(1:2)])
   refused("has rows of 3.0.0", out = measured_run(c("1.0", "3.0.0")), config = its_sum)
   refused("has no earliest-r.db", out = run[-1], config = its_sum)
-  refused("earliest-r-raw-1.0.tar.gz", out = run[1], config = its_sum)
+  refused("earliest-r-raw-1.0.tar.gz", out = run[1:2], config = its_sum)
+  there <- stats::setNames(list(earliest_r_run_db(c("0.49", "1.0"), run = "8")), .shard)
+  refused("another image than 0.49 in the shard", out = measured_run("1.0", run = "9", image = "def"), config = its_sum, release = there)
+  refused("newer run's rows of 1.0", out = run, config = its_sum, release = there)
+})
+
+test_that("nothing is published without R 3.0.0 measured the same way, and compared in all three shares", {
+  refused <- function(fault, ...) {
+    got <- publish(config = its_sum, ...)
+    expect_identical(got$status, 1L, info = fault)
+    expect_match(got$log, fault, all = FALSE)
+    expect_length(got$uploads, 0L)
+  }
+  run <- measured_run("1.0")
+  refused("didn't measure R 3.0.0", out = run[-2])
+  refused("tests [+]5.0", out = run, published = function(d) transform(d, compiled_lines_covered = 28L))
+  refused("no published figure to compare with for: examples, either", out = run,
+          published = function(d) transform(d, compiled_examples_covered = NA_integer_, compiled_either_covered = NA_integer_))
+})
+
+test_that("an earlier run is published only when it is one of this workflow, from here, that ended well", {
+  from <- function(...) {
+    run <- utils::modifyList(list(path = ".github/workflows/earliest-r.yml", head_repository = list(full_name = "a/b"), head_branch = "main",
+                                  status = "completed", conclusion = "success"), list(...))
+    earliest_step("publish", .from_step, run = jsonlite::toJSON(run, auto_unbox = TRUE))
+  }
+  expect_identical(from()$status, 0L)
+  expect_identical(from(head_branch = "earliest-r-on-b")$status, 0L)
+  for (other in list(list(path = ".github/workflows/base-r.yml"), list(head_repository = list(full_name = "c/b")), list(head_branch = "more"),
+                     list(conclusion = "failure"), list(status = "in_progress", conclusion = NA))) {
+    got <- do.call(from, other)
+    expect_identical(got$status, 1L, info = names(other)[1])
+    expect_match(got$log, "run 7 can't be published", all = FALSE)
+  }
+  got <- earliest_step("publish", .from_step, c(MEASURED_BY = "../7"))
+  expect_identical(got$status, 1L)
+  # It is looked at before anything of it is read.
+  steps <- workflow()$jobs$publish$steps
+  at <- function(what) which(vapply(steps, what, NA))
+  expect_lt(at(function(s) identical(s$name, .from_step)), at(function(s) startsWith(c(s$uses, "")[1], "actions/download-artifact")))
+  expect_identical(steps[[at(function(s) identical(s$name, .from_step))]]$`if`, "inputs.from_run")
 })
 
 test_that("the shard is not touched when what its rows were made of can't be put up", {
   got <- publish(out = measured_run("1.0"), config = its_sum, break_upload = "raw/", release = stats::setNames(list(earliest_r_run_db("0.49")), .shard))
   expect_identical(got$status, 1L)
   expect_match(got$log, "could not put the releases' results on internal", all = FALSE)
-  expect_identical(got$release, .shard)
+  expect_identical(got$release, c(.shard_3, .shard))
   said <- earliest_step("publish", .say_step, after = got)
   expect_false(any(grepl("may be missing", said$log)))
   expect_true("    gh workflow run earliest-r.yml -f from_run=7 -f publish=true" %in% said$summary)
+  # A run that both measured and published didn't end well, so only its own job can go on.
+  expect_true("    gh run rerun 77 --failed" %in% earliest_step("publish", .say_step, c(MEASURED_BY = "77"), after = got)$summary)
 })
 
 test_that("a shard whose upload failed is kept with all its releases, and named with what puts it back", {
-  there <- c(stats::setNames(list(earliest_r_run_db(c("0.49", "1.0"))), .shard), measured_run(c("0.49", "1.0"))[-1])
+  there <- c(stats::setNames(list(earliest_r_run_db(c("0.49", "1.0"))), .shard), measured_run(c("0.49", "1.0"))[-(1:2)])
   got <- publish(out = measured_run("2.0.0"), release = there, config = its_sum, break_upload = "shard")
   expect_identical(got$status, 1L)
   expect_false(.shard %in% got$release)           # gh had deleted it
@@ -221,7 +273,7 @@ test_that("a shard whose upload failed is kept with all its releases, and named 
     expect_true(paste0("    gh release upload internal unsent/", .shard, " --clobber") %in% text)
   }
   # The same run published again finds the shard gone, and stops before it could make one without the others.
-  again <- publish(out = measured_run("2.0.0"), release = c(there[-1], measured_run("2.0.0")[-1]), config = its_sum)
+  again <- publish(out = measured_run("2.0.0"), release = c(there[-1], measured_run("2.0.0")[-(1:2)]), config = its_sum)
   expect_match(again$log, "has results of other releases", all = FALSE)
   # With all releases in the run it is made anew.
   expect_identical(publish(out = measured_run(c("0.49", "1.0")), release = there[-1], config = its_sum)$versions, c("0.49", "1.0"))

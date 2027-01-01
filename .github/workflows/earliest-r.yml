@@ -12,15 +12,15 @@ on:
         type: string
         default: ""
       publish:
-        description: "Put the rows on the internal release. Off, the run only measures, for a look first."
+        description: "Put the rows on the internal release, when R 3.0.0 measured with them is close to its published figures. Off, the run only measures, for a look first."
         type: boolean
         default: false
       from_run:
-        description: "Measure nothing, and publish the results of this earlier run of this workflow."
+        description: "Measure nothing, and publish the results of this earlier run of this workflow, one that ended well."
         type: string
         default: ""
       build_image:
-        description: "Build the image anew and measure in it, not in the one on the internal release. Then all releases are to be measured."
+        description: "Build the image anew and measure in it, not in the one on the internal release. Then measure all releases: those of two images don't go together."
         type: boolean
         default: false
 permissions:
@@ -53,11 +53,13 @@ jobs:
         env:
           ASKED: ${{ inputs.releases }}
           BUILD_IMAGE: ${{ inputs.build_image && 'true' || 'false' }}
+          PUBLISH: ${{ inputs.publish && 'true' || 'false' }}
         run: |
           set -euo pipefail
           Rscript -e '
             for (s in c("config.R", "earliest_r.R")) source(file.path("scripts", s))
             releases <- earliest_r_asked(Sys.getenv("ASKED"))
+            if (Sys.getenv("PUBLISH") == "true") releases <- union(releases, EARLIEST_R_CHECK)
             if (Sys.getenv("BUILD_IMAGE") == "false" && !nzchar(EARLIEST_R_IMAGE_SHA256)) {
               stop("no image has been kept yet: run this with build_image", call. = FALSE)
             }
@@ -175,7 +177,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo sysctl -w kernel.randomize_va_space=0
-          docker run -d --name old --network none -v "$PWD/work:/w" -e R_VERSION earliest-r sleep 1000000
+          docker run -d --name old --network none -v "$PWD/work:/w" -e R_VERSION -e IMAGE_SHA256 earliest-r sleep 1000000
           docker exec -d old Xvfb :99 -screen 0 1280x1024x24
           echo "step=docker exec old bash /w/scripts/earliest_r.sh" >> "$GITHUB_ENV"
       - name: Build R with gcov
@@ -259,7 +261,7 @@ jobs:
           Rscript -e '
             for (s in c("config.R", "export.R", "base_r.R", "earliest_r.R")) source(file.path("scripts", s))
             releases <- strsplit(Sys.getenv("RELEASES"), " ", fixed = TRUE)[[1]]
-            writeLines(earliest_r_collect(releases, raw = "out", out = "out"), "out/faults.txt")'
+            writeLines(earliest_r_collect(releases, raw = "out", out = "out", run = Sys.getenv("GITHUB_RUN_ID")), "out/faults.txt")'
           table=(out/earliest-r.db)
           if [ -e out/check-3.0.0.db ]; then
             SHARD_INDEX=base-r-3.0.0
@@ -345,6 +347,21 @@ jobs:
             install.packages(c("DBI", "RSQLite"))
             if (!all(vapply(c("DBI", "RSQLite"), requireNamespace, logical(1), quietly = TRUE))) quit(status = 1)
           '
+      - name: Is it a run to publish?
+        if: inputs.from_run
+        run: |
+          set -euo pipefail
+          run=""
+          if [[ "$MEASURED_BY" =~ ^[0-9]+$ ]]; then
+            run=$(gh api "repos/$GH_REPO/actions/runs/$MEASURED_BY" --jq '[.path, .head_repository.full_name, .head_branch, .status, .conclusion] | join(" ")')
+          fi
+          # The first run that was published is from the branch that this workflow was written in.
+          case "$run" in
+            ".github/workflows/earliest-r.yml $GH_REPO main completed success") ;;
+            ".github/workflows/earliest-r.yml $GH_REPO earliest-r-on-b completed success") ;;
+            *) echo "run $MEASURED_BY can't be published: it must be one of this workflow, from this repository's main branch, that ended well. It is: ${run:-no number of a run}" >&2
+               exit 1 ;;
+          esac
       - uses: actions/download-artifact@v8
         with:
           name: earliest-r
@@ -365,6 +382,7 @@ jobs:
           source scripts/leg_release.sh
           stop() { echo "$1" >&2; exit 1; }
           if [ ! -s out/earliest-r.db ]; then stop "the artifact has no earliest-r.db; nothing is published"; fi
+          if [ ! -s out/check-3.0.0.db ]; then stop "the run didn't measure R 3.0.0, by which the others are checked; nothing is published"; fi
           release=$(with_retries 3 30 gh release view "$INTERNAL_TAG" --json assets)
           on_release() { jq -e --arg n "$1" 'any(.assets[]; .name == $n)' <<<"$release" > /dev/null; }
 
@@ -398,7 +416,11 @@ jobs:
               stop "$INTERNAL_TAG lacks $SHARD_ASSET, but has results of other releases: $others. Put the shard back first, from the artifacts of the run that lost it, or publish a run with all releases."
             fi
           fi
-          Rscript scripts/compare_earliest_r.R out/cran-coverage.db > out/earliest-r-summary.md
+          published=cran-coverage-shard-base-r-3.0.0.db
+          with_retries 3 30 gh release download "$INTERNAL_TAG" --pattern "$published" --dir . --clobber
+          if ! Rscript scripts/compare_earliest_r.R out/cran-coverage.db out/check-3.0.0.db "$published" needed > out/earliest-r-summary.md; then
+            stop "nothing is published, for the reason above"
+          fi
 
           if [ -n "$image" ]; then
             for f in earliest-r-image-packages.txt earliest-r-image.tar.zst; do
@@ -466,6 +488,8 @@ jobs:
               "    gh run download $GITHUB_RUN_ID -n earliest-r-shard-unsent-attempt-$GITHUB_RUN_ATTEMPT -D unsent" \
               "    gh release upload $INTERNAL_TAG unsent/$shard --clobber" ""
           else
+            again="gh workflow run earliest-r.yml -f from_run=$MEASURED_BY -f publish=true"
+            if [ "$MEASURED_BY" = "$GITHUB_RUN_ID" ]; then again="gh run rerun $GITHUB_RUN_ID --failed"; fi
             say "This run did not lose $shard. Another file of these releases can be missing from $INTERNAL_TAG. When the fault is mended, this sends what it lacks:" "" \
-              "    gh workflow run earliest-r.yml -f from_run=$MEASURED_BY -f publish=true" ""
+              "    $again" ""
           fi
