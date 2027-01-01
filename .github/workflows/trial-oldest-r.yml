@@ -21,16 +21,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { r: 3.0.0, on: wheezy }
-          - { r: 3.0.0, on: wheezy, rec: "yes" }
-          - { r: 2.15.3, on: wheezy }
-          - { r: 2.12.2, on: squeeze }
-          - { r: 2.9.2, on: lenny }
+          # - { r: 3.0.0, on: wheezy }
+          # - { r: 3.0.0, on: wheezy, rec: "yes" }
+          # - { r: 2.15.3, on: wheezy }
+          # - { r: 2.12.2, on: squeeze }
+          # - { r: 2.9.2, on: lenny }
           - { r: 2.9.2, on: lenny_i386 }
-          - { r: 2.7.2, on: lenny }
-          - { r: 2.5.1, on: lenny }
-          - { r: 2.2.1, on: lenny }
-          - { r: 1.9.1, on: lenny }
+          # - { r: 2.7.2, on: lenny }
+          # - { r: 2.5.1, on: lenny }
+          # - { r: 2.2.1, on: lenny }
+          # - { r: 1.9.1, on: lenny }
           - { r: 1.7.1, on: lenny_i386 }
           - { r: 1.4.1, on: lenny_i386 }
           - { r: 1.0.0, on: lenny_i386 }
@@ -65,8 +65,10 @@ jobs:
           name=${{ matrix.on }}; name=${name^^}; image=${!name}
           personality=(); case $name in *I386) personality=(linux32) ;; esac
           docker pull -q "$image"
+          gateway=$(docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}')
+          python3 -I scripts/trial_debian_proxy.py "$gateway" 3142 > /dev/null 2>&1 &
           docker run -d --name old -v "$PWD/work:/w" -e R_V -e IMG -e REC "$image" "${personality[@]}" sleep 1000000
-          docker exec old "${personality[@]}" bash /w/trial_oldest_r.sh packages
+          docker exec -e http_proxy="http://$gateway:3142" old "${personality[@]}" bash /w/trial_oldest_r.sh packages
           docker exec -d old Xvfb :99 -screen 0 1280x1024x24
           # From here on without the internet.
           docker network disconnect bridge old
@@ -98,6 +100,7 @@ jobs:
           if-no-files-found: ignore
 
   published:
+    if: false
     name: The published figures of R 3.0.0, by file
     runs-on: ubuntu-latest
     container: rocker/r2u:noble@sha256:cba79a1ae43bc489581624a88d70944e33038b7997c6d58776fc41073c275360

@@ -47,7 +47,7 @@ why() { grep -a -n -m1 -A2 -E '^Error|Execution halted|[Ss]egfault|Alarm clock' 
 
 case $1 in
 packages)
-  echo 'Acquire::Check-Valid-Until "false";' > /etc/apt/apt.conf.d/99old
+  printf 'Acquire::Check-Valid-Until "false";\nAcquire::http::Pipeline-Depth "0";\n' > /etc/apt/apt.conf.d/99old
   cat /etc/apt/sources.list
   for i in 1 2 3; do apt-get update > $O/apt.log 2>&1 && break; sleep 10; done
   core="build-essential gfortran perl bison file autotools-dev texinfo groff-base less zip unzip locales procps
