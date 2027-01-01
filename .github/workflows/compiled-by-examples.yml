@@ -39,7 +39,7 @@ jobs:
         id: list
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          ASKED: ${{ inputs.releases || '3.1.1 3.1.2 3.1.3 3.2.0 3.2.1 3.4.4 3.5.0 4.0.5 4.1.0 4.1.2 4.1.3 4.2.0 4.2.3 4.3.0 4.4.3 4.5.0' }}
+          ASKED: ${{ inputs.releases || '3.0.0 3.1.2 3.1.3 3.2.0' }}
         run: |
           set -euo pipefail
           SHARD_INDEX=base-r
@@ -106,17 +106,18 @@ jobs:
           cat > trial.R <<'EOF'
           for (s in c("config.R", "coverage.R", "export.R", "base_r.R", "compare_base_r.R", "compiled_by_examples.R")) source(file.path("scripts", s))
           told <- FALSE
-          runs <- withCallingHandlers(lapply(c(examples = "examples", tests = "tests"), function(run) {
-            cov <- .compiled_entries(readRDS(sprintf("kept/coverage-%s.rds", run)))
-            d <- as.data.frame(cov)
-            stats::aggregate(list(lines = rep(1L, nrow(d)), run = as.integer(d$value > 0)), d["filename"], sum)
-          }), warning = function(w) {
+          f <- withCallingHandlers(compiled_from_kept("kept", list.files("kept", "[.]db$", full.names = TRUE)), warning = function(w) {
             if (!told) for (k in sys.calls()) cat("CALL|", substr(paste(deparse(k), collapse = " "), 1, 160), "\n")
             told <<- TRUE
           })
-          m <- merge(runs$examples, runs$tests, by = "filename", all = TRUE, suffixes = c("_examples", "_tests"))
-          m <- m[grepl("library/(parallel|tools|tcltk|grDevices|grid|utils)/", m$filename), ]
-          cat(sprintf("FILE|%s|%s|%s|%s|%s|%s\n", Sys.getenv("RELEASE"), m$filename, m$lines_examples, m$run_examples, m$lines_tests, m$run_tests), sep = "")
+          cov <- readRDS("kept/coverage-tests.rds")
+          file <- covr:::display_name(cov)
+          n <- table(file[is.na(base_r_owner(file))])
+          n <- n[grepl("[.](c|h|y|cc|cpp|f)$", names(n))]
+          cat(sprintf("UNOWNED|%s|%s|%d\n", Sys.getenv("RELEASE"), names(n), as.integer(n)), sep = "")
+          g <- grepl("gramRd|gramLatex|gram[.]|parseRd|parseLatex", file)
+          k <- table(file[g])
+          cat(sprintf("GRAM|%s|%s|%d\n", Sys.getenv("RELEASE"), names(k), as.integer(k)), sep = "")
           EOF
           Rscript trial.R
       - uses: actions/upload-artifact@v7
