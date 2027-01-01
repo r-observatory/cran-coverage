@@ -333,6 +333,7 @@ The first upload that fails ends the job, since `gh` deletes the old shard befor
 uploads the new one. The run's log and summary then name the shard that may be missing
 and the releases not written back, with the commands to put the one back from the run's
 artifact and to try the others again. The public database keeps its rows meanwhile.
+A shard that has its figures already is not sent again.
 
 ### Releases before 4.1.0
 

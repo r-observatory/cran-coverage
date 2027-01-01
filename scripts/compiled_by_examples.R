@@ -61,9 +61,9 @@ compiled_from_kept <- function(raw_dir, shard) {
   }
 }
 
-#' Stops when the shard already has figures of COMPILED_BY_EXAMPLES that are not those of `figures`, and
-#' names them: they may be of a later run of R than the one that was read.
-.no_other_figures <- function(figures, shard) {
+#' Has the shard all of `figures` already? Stops when it has others in the columns of COMPILED_BY_EXAMPLES,
+#' and names them: they may be of a later run of R than the one that was read.
+.has_figures <- function(figures, shard) {
   has <- .shard_rows(shard)
   other <- unlist(lapply(intersect(COMPILED_BY_EXAMPLES, names(has)), function(column) {
     now <- has[[column]]
@@ -74,14 +74,15 @@ compiled_from_kept <- function(raw_dir, shard) {
   if (length(other)) {
     stop("R ", base_r_shard_version(shard), ": its shard already has other figures: ", paste(other, collapse = "; "), call. = FALSE)
   }
+  all(vapply(COMPILED_BY_EXAMPLES, function(column) column %in% names(has) && !any(is.na(has[[column]]) & !is.na(figures[[column]])), NA))
 }
 
 #' Writes the figures of COMPILED_BY_EXAMPLES into the shard, and changes nothing else in it. The shard
 #' may have been made again since they were worked out, so its counts are compared once more, and figures
-#' it has already are not replaced by others.
+#' it has already are not replaced by others. A shard that has them all is not opened for writing.
 fill_shard <- function(figures, shard) {
   .same_counts(figures, shard)
-  .no_other_figures(figures, shard)
+  if (.has_figures(figures, shard)) return(invisible(shard))
   con <- open_db(shard)
   on.exit(DBI::dbDisconnect(con))
   DBI::dbWithTransaction(con, DBI::dbExecute(

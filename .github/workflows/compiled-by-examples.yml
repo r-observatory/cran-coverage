@@ -149,7 +149,7 @@ jobs:
         run: |
           set -euo pipefail
           apt-get update -qq || true
-          apt-get install -y --no-install-recommends gh jq libcurl4-openssl-dev libssl-dev
+          apt-get install -y --no-install-recommends gh jq procps libcurl4-openssl-dev libssl-dev
           Rscript -e '
             source("scripts/config.R"); source("scripts/coverage.R")
             use_ppm_source()
@@ -165,7 +165,7 @@ jobs:
       # gh deletes the old file before it uploads the new one, so an upload that fails leaves the release
       # without that shard. The first one to fail ends the job, before it can cost another. It is tried for
       # a quarter of an hour. Without that, 60 shards take some ten minutes, so the rest of the time is for
-      # uploads that work at a later try. The step ends before the job does, so the two after it can run.
+      # uploads that work at a later try. The step ends before the job does, so the three after it can run.
       - name: Write the figures into the shards on the internal release
         timeout-minutes: 80
         env:
@@ -173,6 +173,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p out
+          echo $$ > out/pid
           SHARD_INDEX=base-r
           source scripts/leg_release.sh
           listing=$(with_retries 3 30 gh release view "$INTERNAL_TAG" --json assets)
@@ -182,12 +183,23 @@ jobs:
             SHARD_ASSET=cran-coverage-shard-base-r-$release.db
             PRIOR_ROWS=$(fetch_shard_db "$listing")
             if [ "$PRIOR_ROWS" -eq 0 ]; then
-              echo "$SHARD_ASSET is not on $INTERNAL_TAG, or could not be read"
+              if jq -e --arg a "$SHARD_ASSET" 'any(.assets[].name; . == $a)' <<<"$listing" >/dev/null; then
+                echo "$SHARD_ASSET on $INTERNAL_TAG could not be read"
+              else
+                echo "$SHARD_ASSET is not on $INTERNAL_TAG"
+                echo "$release" >> out/absent.txt
+              fi
               all_written=0
               continue
             fi
+            cp -f out/cran-coverage.db out/as-released
             if ! Rscript scripts/compiled_by_examples.R fill "$figures" out/cran-coverage.db; then
               all_written=0
+              continue
+            fi
+            if cmp -s out/cran-coverage.db out/as-released; then
+              echo "$release" >> out/written.txt
+              echo "$SHARD_ASSET has the figures of R $release already; it is not sent again"
               continue
             fi
             echo "$SHARD_ASSET" > out/uploading.txt
@@ -204,6 +216,34 @@ jobs:
             echo "$SHARD_ASSET has the figures of R $release"
           done
           if [ "$all_written" -eq 0 ]; then exit 1; fi
+      # A cancel or the time limit ends the step, but not its script, which goes on inside the container.
+      # It would delete the next shard after these were kept. So it is ended here, with the gh it started.
+      - name: End what still writes
+        if: failure() || cancelled()
+        run: |
+          set -euo pipefail
+          if [ ! -s out/pid ]; then exit 0; fi
+          ended=()
+          # Each is stopped before its children are looked up, so that it can't start another meanwhile.
+          end() {
+            local child
+            if ! kill -STOP "$1" 2>/dev/null; then return 0; fi
+            for child in $(pgrep -P "$1"); do end "$child"; done
+            kill -KILL "$1" 2>/dev/null || true
+            ended+=("$1")
+          }
+          end "$(cat out/pid)"
+          for pid in ${ended[@]+"${ended[@]}"}; do
+            for ((n = 0; n < 60; n++)); do
+              state=$(ps -o stat= -p "$pid" || true)
+              # Z: it has ended, and nothing in the container takes it off the list.
+              case "$state" in "" | Z*) continue 2 ;; esac
+              sleep 1
+            done
+            echo "::error::process $pid still runs and may delete another shard"
+            exit 1
+          done
+          echo "ended: ${ended[*]:-nothing, the script was no longer running}"
       # Not named compiled-by-examples-*: the job can be run again alone, and takes those for figures.
       - name: Keep the shards
         if: failure() || cancelled()
@@ -219,7 +259,7 @@ jobs:
           set -euo pipefail
           say() { printf '%s\n' "$@" | tee -a "$GITHUB_STEP_SUMMARY"; }
           mkdir -p out
-          touch out/uploading.txt out/written.txt
+          touch out/uploading.txt out/written.txt out/absent.txt
           missing=$(cat out/uploading.txt)
           if [ -n "$missing" ]; then
             echo "::error::$missing may be missing from $INTERNAL_TAG; put the copy in this run's artifacts back before the next run"
@@ -227,11 +267,18 @@ jobs:
               "    gh run download $GITHUB_RUN_ID -n shards-unsent-attempt-$GITHUB_RUN_ATTEMPT -D unsent" \
               "    gh release upload $INTERNAL_TAG unsent/$missing --clobber" ""
           fi
+          while read -r release; do
+            shard=cran-coverage-shard-base-r-$release.db
+            echo "::error::$shard is not on $INTERNAL_TAG; an upload of an earlier attempt may have lost it"
+            say "$shard is not on $INTERNAL_TAG, so it was not filled. If an earlier attempt of this run lost it, that attempt's artifact has a copy with the figures. To put it back:" "" \
+              "    gh run download $GITHUB_RUN_ID -p 'shards-unsent-attempt-*' -D unsent" \
+              "    gh release upload $INTERNAL_TAG unsent/*/$shard --clobber" ""
+          done < out/absent.txt
           left=""
           for figures in figures/*.csv; do
             release=$(basename "$figures" .csv)
             if [ -e "$figures" ] && [ "$missing" != "cran-coverage-shard-base-r-$release.db" ] &&
-              ! grep -qxF -- "$release" out/written.txt; then
+              ! grep -qxF -- "$release" out/written.txt out/absent.txt; then
               left="$left $release"
             fi
           done
