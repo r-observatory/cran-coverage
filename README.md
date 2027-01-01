@@ -182,8 +182,9 @@ Each package gets one row in the same three tables as CRAN packages, named by
 the package and R's version, with `catalogue` set to `r`. Everything that
 counts CRAN packages leaves those rows out.
 
-Each release of R has three files of its own on `internal-covr4`, which only this
-workflow writes. For R 4.5.3 they are:
+Each release of R has three files of its own on `internal-covr4`. This workflow
+makes them. `compiled-by-examples.yml` (below) can add four figures to the first, and
+nothing else writes them. For R 4.5.3 they are:
 
 - `cran-coverage-shard-base-r-4.5.3.db`: the 14 rows, with their files and
   functions. The merge in `update.yml` takes every shard, and these come after
@@ -305,10 +306,12 @@ with the next `update.yml` run.
 
 ### What the examples ran of the compiled code, for releases measured earlier
 
-Runs since January 2027 fill `compiled_examples_covered`, `compiled_examples_pct`,
-`compiled_either_covered` and `compiled_either_pct` themselves. For the 60 releases
-measured before that, `compiled-by-examples.yml` works them out from the raw file of
-each run, without measuring again. It is started by hand:
+`compiled_examples_covered`, `compiled_examples_pct`, `compiled_either_covered` and
+`compiled_either_pct` are worked out by `base_r_compiled_by_examples()` in
+`scripts/base_r.R`. Shards made before that function was there lack them, as do those
+of the 60 releases first measured, 3.0.0 to 4.6.2. For such shards,
+`compiled-by-examples.yml` works them out from the raw file of each run, without
+measuring again. It is started by hand:
 
 - `gh workflow run compiled-by-examples.yml` prints the figures and changes nothing.
   Each release's are also kept for 90 days as an artifact of the run.
@@ -318,8 +321,18 @@ each run, without measuring again. It is started by hand:
   file is read.
 
 The raw file must give exactly the lines of compiled code, and the lines R's tests ran,
-that the release's shard has. Otherwise that release stops, its shard stays as it was,
-and the others go on.
+that the release's shard has. A shard that already has other figures in these columns is
+not overwritten. In both cases that release stops, its shard stays as it was, and the
+others go on.
+
+Like that of `base-r.yml`, the `publish` job waits for any `update.yml` run, and a newer
+one queued behind it can cancel the wait. Then re-run that job alone
+(`gh run rerun --job <publish job id>`): it takes the figures from the run's artifacts.
+
+The first upload that fails ends the job, since `gh` deletes the old shard before it
+uploads the new one. The run's log and summary then name the shard that may be missing
+and the releases not written back, with the commands to put the one back from the run's
+artifact and to try the others again. The public database keeps its rows meanwhile.
 
 ### Releases before 4.1.0
 
