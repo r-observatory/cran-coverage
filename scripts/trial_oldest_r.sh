@@ -77,7 +77,7 @@ packages)
   ln -sf bash /bin/sh
   # gcov only once configure is done: its .gcno files make old ones take .gcno for the suffix of programs.
   flags="-O0 -w -D_Xconst=const"
-  if [ "$N" -lt 20000 ]; then flags="$flags -rdynamic"; fi
+  if [ "$N" -lt 20000 ]; then flags="$flags -rdynamic -fPIC"; fi
   for n in gcc g++ gfortran; do printf '#!/bin/bash\nif [ -e /tmp/with-gcov ]; then set -- "$@" --coverage; fi\nexec /usr/bin/%s "$@" %s\n' $n "$flags" > /usr/local/bin/$n; chmod +x /usr/local/bin/$n; done
   ln -sf gcc /usr/local/bin/cc; ln -sf g++ /usr/local/bin/c++
   if [ "$N" -lt 20000 ]; then for n in f77 g77; do ln -sf gfortran /usr/local/bin/$n; done; fi
