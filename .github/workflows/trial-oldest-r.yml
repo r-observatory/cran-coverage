@@ -60,6 +60,8 @@ jobs:
           # Docker's filter refuses socketcall(), by which a 32-bit system of that time opens every socket.
           personality=(); filter=(); case $name in *I386) personality=(linux32); filter=(--security-opt seccomp=unconfined) ;; esac
           docker pull -q "$image"
+          # The same addresses each time: some old releases read memory they never set, and what follows must repeat.
+          sudo sysctl -w kernel.randomize_va_space=0
           gateway=$(docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}')
           python3 -I scripts/trial_debian_proxy.py "$gateway" 3142 > /dev/null 2>&1 &
           docker run -d --name old "${filter[@]}" -v "$PWD/work:/w" -e R_V -e IMG -e REC "$image" "${personality[@]}" sleep 1000000
