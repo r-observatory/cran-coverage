@@ -66,6 +66,56 @@ test_that("datasets has nothing to measure, and a package covr did not instrumen
   expect_false(any(grepl("reg-tests", s$fail_reason)))        # R's general tests are blamed on no package
 })
 
+#' The row of `package` from R's examples and R's tests, where `compiled` holds their counts of the lines
+#' of compiled files as fake_base_r() takes them. `packages` are those covr instrumented.
+compiled_row <- function(compiled, package, packages = setdiff(BASE_R_PACKAGES, "datasets")) {
+  run <- fake_base_r(withr::local_tempdir(), r = list("src/library/stats/R/f.R" = f_src), tests = "f(TRUE)", examples = "f(FALSE)",
+                     compiled = compiled)
+  s <- base_r_rows(run$examples, run$tests, info = list(packages = packages, excluded = list(), no_srcref = character()),
+                   failures = list(examples = character(), tests = character(), general = character()),
+                   meta = list(r_version = "4.6.2", run_seconds = 1))$summary
+  s[s$package == package, ]
+}
+
+test_that("a line of compiled code that the examples and the tests ran counts once in what either ran", {
+  files <- list("src/library/stats/src/a.c" = list(examples = c(5, 0, 2, 0, 0), tests = c(1, 1, 0, 0, 0)),
+                # The same line numbers in another file, a header and the interpreter's own are lines of their own.
+                "src/library/stats/src/b.h" = list(examples = c(0, 0, 1), tests = c(0, 0, 1)),
+                "src/main/eval.c" = list(examples = c(0, 1), tests = c(1, 0)))
+  s <- compiled_row(files, "stats")
+  expect_identical(c(s$compiled_lines_total, s$compiled_lines_covered), c(8L, 3L))
+  expect_identical(c(s$compiled_examples_covered, s$compiled_either_covered), c(3L, 4L))
+  expect_equal(c(s$compiled_line_pct, s$compiled_examples_pct, s$compiled_either_pct), c(37.5, 37.5, 50))
+  b <- compiled_row(files, "base")
+  expect_identical(c(b$compiled_lines_total, b$compiled_lines_covered, b$compiled_examples_covered, b$compiled_either_covered),
+                   c(2L, 1L, 1L, 2L))
+  expect_equal(b$compiled_either_pct, 100)
+})
+
+test_that("the shares of compiled code are all of the lines the tests' coverage counts, and the log says where the two differ", {
+  # Line 3 is counted by the examples' coverage alone, and lines 2 and 3 of the other file by the tests' alone.
+  files <- list("src/library/stats/src/a.c" = list(examples = c(1, 0, 1), tests = c(0, 0)),
+                "src/library/stats/src/b.c" = list(examples = 1, tests = c(1, 1, 0)))
+  expect_message(s <- compiled_row(files, "stats"),
+                 "stats: lines of compiled code that only the examples' coverage counts, and that are left out: 1. Only the tests': 2.")
+  expect_identical(c(s$compiled_lines_total, s$compiled_lines_covered), c(5L, 2L))
+  expect_identical(c(s$compiled_examples_covered, s$compiled_either_covered), c(2L, 3L))
+  expect_equal(c(s$compiled_examples_pct, s$compiled_either_pct), c(40, 60))
+  expect_no_message(compiled_row(list("src/library/stats/src/a.c" = list(examples = c(1, 0), tests = c(0, 0))), "stats"))
+})
+
+test_that("a package without compiled code has no share of it, and one covr did not instrument no count either", {
+  files <- list("src/library/grid/src/a.c" = list(examples = 1, tests = 0))
+  new <- c("compiled_examples_covered", "compiled_examples_pct", "compiled_either_covered", "compiled_either_pct")
+  for (package in c("stats4", "datasets")) {
+    expect_equal(as.list(compiled_row(files, package)[new]), stats::setNames(list(0, NA_real_, 0, NA_real_), new))
+  }
+  s <- compiled_row(files, "grid", packages = "stats")
+  expect_identical(s$covr_status, "covr_error")
+  expect_true(all(is.na(s[new])))
+  expect_identical(vapply(s[new], typeof, ""), stats::setNames(c("integer", "double", "integer", "double"), new))
+})
+
 test_that("splitting leaves covr's object as it was, so it can be split again", {
   run <- fake_base_r(withr::local_tempdir(), r = list("src/library/stats/R/f.R" = f_src,
                                                       "src/library/stats/R/g.R" = "g <- function() 1\n"),
