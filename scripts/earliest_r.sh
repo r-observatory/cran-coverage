@@ -87,7 +87,7 @@ stop_build() {
 }
 
 build() {
-  local f n s opt='' jobs='' flags='-O0 -w -D_Xconst=const' alarm
+  local f n s inline opt='' jobs='' flags='-O0 -w -D_Xconst=const' alarm
   mkdir -p $O/failed; : > $O/facts.tsv; : > $O/steps.tsv
   cd $B || exit 1
   ( perl /w/scripts/earliest_r_source.pl "$V" $B || touch /tmp/refused ) > /tmp/changes 2>&1
@@ -107,8 +107,10 @@ build() {
   fi
   # gcov only once configure is done: its .gcno files make old ones take .gcno for the suffix of programs.
   for n in gcc g++ gfortran; do
+    # R 2.3.0 to 2.4.1 ask for C99 and mean gcc's own "extern inline", which gcc 4.3 no longer takes in C99.
+    if [ $n = gcc ] && ! before 2.3.0 && before 2.5.0; then inline=' -fgnu89-inline'; else inline=''; fi
     printf '#!/bin/bash\nif [ -e /tmp/with-gcov ]; then set -- "$@" --coverage; fi\nPATH=/usr/bin:/bin exec /usr/bin/%s "$@" %s\n' \
-      $n "$flags" > /usr/local/bin/$n; chmod +x /usr/local/bin/$n
+      $n "$flags$inline" > /usr/local/bin/$n; chmod +x /usr/local/bin/$n
   done
   ln -sf gcc /usr/local/bin/cc; ln -sf g++ /usr/local/bin/c++
   # R before 0.65 links its packages with ld and no -shared on a system that it doesn't know, and they don't load.
