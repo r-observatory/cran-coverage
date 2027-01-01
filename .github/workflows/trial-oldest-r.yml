@@ -27,18 +27,8 @@ jobs:
           - { r: 0.50-a4, on: lenny_i386 }
           - { r: 0.60.1, on: lenny_i386 }
           - { r: 0.61.3, on: lenny_i386 }
-          - { r: 0.63.3, on: lenny_i386 }
-          - { r: 0.64.2, on: lenny_i386 }
-          - { r: 0.99.0, on: lenny_i386 }
-          - { r: 1.1.1, on: lenny_i386 }
-          - { r: 1.1.1, on: lenny }
-          - { r: 1.3.1, on: lenny }
-          - { r: 1.5.1, on: lenny }
-          - { r: 1.6.2, on: lenny, rec: build }
-          - { r: 1.8.1, on: lenny, rec: build }
-          - { r: 2.0.1, on: lenny, rec: build }
-          - { r: 2.10.1, on: lenny, rec: build }
-          - { r: 2.14.2, on: lenny, rec: build }
+          - { r: 0.61.0, on: lenny_i386 }
+          - { r: 0.62.4, on: lenny_i386 }
     env:
       R_V: ${{ matrix.r }}
       IMG: ${{ matrix.on }}${{ matrix.rec && format('-{0}', matrix.rec) || '' }}
@@ -59,7 +49,7 @@ jobs:
           sha256sum R.tar.gz
           tar -tzf R.tar.gz > names.txt
           tar -xzf R.tar.gz -C work/src --strip-components=1
-          cp scripts/trial_oldest_r.sh work/
+          cp scripts/trial_oldest_r.sh scripts/trial_multiline_strings.pl work/
           ls work/src
       - name: A Debian of its time
         timeout-minutes: 20

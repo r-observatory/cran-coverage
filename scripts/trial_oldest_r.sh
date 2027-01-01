@@ -85,7 +85,7 @@ packages)
   # R before 0.65 links its packages with ld, without -shared, as it doesn't know this system.
   if [ "$N" -lt 6500 ]; then
     printf '#!/bin/bash\nPATH=/usr/bin:/bin exec /usr/bin/gcc -shared --coverage -fPIC "$@"\n' > /usr/local/bin/ld; chmod +x /usr/local/bin/ld
-    apt-get install -y --force-yes --no-install-recommends strace >> $O/apt.log 2>&1
+    apt-get install -y --force-yes --no-install-recommends gdb >> $O/apt.log 2>&1
   fi
   # R before 1.2.0 asks perl -v for its version and knows only the text of Perl up to 5.005.
   if [ "$N" -lt 10200 ]; then
@@ -109,6 +109,9 @@ build)
   for f in $(grep -rl '#ifdef _ZLIB_H' src/include src/main); do
     sed -i 's/#ifdef _ZLIB_H/#if defined(_ZLIB_H) || defined(ZLIB_H)/' "$f"; say CHANGE "$f: also knows zlib 1.2 by its header"
   done
+  if [ "$N" -lt 6500 ]; then
+    for f in $(find src -name '*.c' | xargs perl /w/trial_multiline_strings.pl | sed 's/: /:/'); do say CHANGE "$f strings over the end of a line"; done
+  fi
   opt=""
   if [ "$REC" = no ]; then opt="$opt --without-recommended-packages"; fi
   if [ "$N" -lt 10200 ]; then opt="$opt --without-readline"; export PATH=$PATH:.; fi
@@ -135,7 +138,7 @@ build)
   if [ "$N" -lt 6500 ]; then
     find . -name '*eda*' | head -12; grep -n 'eda.so\|mva.so' $O/make.log | head
     echo 'postscript("/tmp/x.ps"); plot(1:3); print(2)' > /tmp/ps.R
-    strace -f -e trace=open,stat64,stat,access $B/bin/R $quiet < /tmp/ps.R 2>&1 | grep -v '/lib/\|ld.so' | tail -n 25
+    RHOME=$B R_HOME=$B gdb -batch -ex 'run --no-save < /tmp/ps.R' -ex bt $B/bin/R.binary 2>&1 | tail -n 25
   fi
   if [ "$N" -ge 20000 ]; then alarm=900; else alarm=120; fi
   # Each R that a check starts is ended after a time, 15 minutes or 2, so that one that hangs costs no more than itself.
@@ -175,17 +178,19 @@ examples)
     count E2
     cat $O/pages-failed.log 2> /dev/null | cut -c1-260 | head -60
   else
-    if grep -qs '^test-Examples:' $B/Makefile; then
+    # Up to R 0.61 the goal is the main Makefile's, or comes from a file that it includes.
+    if make -C $B -n test-Examples > /dev/null 2>&1; then
       mkdir -p $B/etc/Examples-test
       cd $B && timed "examples in one go" 1200 $log make -k test-Examples
       tail -n 12 $log $B/etc/Examples-test/All-Ex.out
       count E; forget
     fi
-    all=$(ls $B/etc/Examples-test/All-Ex.R $B/tests/Examples/All-Ex.R 2> /dev/null | head -1)
+    all=$(find $B -name 'All-Ex*.R' | head -1); find $B -name '*All-Ex*'
     say NOTE "no goal test-Examples; pages of ${all:-nothing}"
     if [ -n "$all" ]; then
       start=$SECONDS; got=$(bypage "$all"); say TIME "examples page by page|$((SECONDS - start)) s|$got"
       count E2
+      cut -c1-200 $O/pages-failed.log 2> /dev/null | head -50
     fi
   fi
   forget
