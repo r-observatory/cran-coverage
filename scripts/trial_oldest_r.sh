@@ -133,7 +133,7 @@ build)
   for f in bin/exec/R bin/R.bin bin/R.binary; do
     if [ -f $f ]; then
       mv $f $f.real
-      printf '#!/bin/sh\nexec perl -e '"'"'alarm shift; exec {$ARGV[0]} @ARGV'"'"' %s "$0.real" "$@"\n' $alarm > $f; chmod +x $f
+      printf '#!/bin/sh\nexec perl -e '"'"'alarm shift; exec {$ARGV[0]} @ARGV'"'"' %s "$0.real" "$@"\n' $alarm > $f; chmod +x $f; touch -r $f.real $f
       say NOTE "time limit around $f"; break
     fi
   done
@@ -220,7 +220,7 @@ tests)
     if [ -e $B/tests/$f ] && [ ! -e $B/tests/$f.fail ]; then cp $B/tests/$f $B/tests/$f.fail; fi
   done
   for f in $(find $B/tests /w/own -name '*.Rout.fail' 2> /dev/null | grep -v /Examples/); do
-    say FAIL "${f#$B/}|$(why $f)"
+    say FAIL "${f#$B/}|$(why $f)|$(tail -n 4 $f | tr '\n' ' ' | cut -c1-240)"
     s=${f%.Rout.fail}.R; if [ ! -e "$s" ]; then s=$(echo ${f%.Rout.fail}.[Rr]*); fi
     if [ -e "$s" ]; then
       start=$SECONDS; goon "${s%/*}" "${s##*/}" /tmp/goon.out; code=$?
