@@ -78,6 +78,13 @@ test_that("a change is made in the releases that need it, and in no other", {
   expect_identical(changed("0.50-a1", list("src/unix/system.c" = fpu, "src/include/Platform.h.in" = pasted,
                                            "src/main/gram.c" = "extern char *malloc(), *realloc();")),
                    c("src/include/Platform.h.in", "src/main/gram.c", "src/unix/system.c"))
+  # bind.c of 0.63.2 has an EnsureString() for itself, and the headers have util.c's.
+  root <- source_of(list("src/unix/system.c" = fpu, "src/include/Platform.h.in" = pasted, "src/library/modreg/src/ksmooth.c" = rep("long", 2),
+                         "src/library/modreg/src/loessc.c" = rep("long", 67), "src/appl/loglin.c" = rep("long", 47),
+                         "src/main/bind.c" = c("static SEXP EnsureString(SEXP s)", rep("  tag = EnsureString(tag);", 4))))
+  got <- perl("earliest_r_source.pl", "0.63.2", root)
+  expect_identical(got$status, 0L, info = got$log)
+  expect_identical(lines_of(root, "src/main/bind.c"), c("static SEXP BindEnsureString(SEXP s)", rep("  tag = BindEnsureString(tag);", 4)))
   # Of these two R 1.2.1 and 0.50-a4 have none, and from R 0.63.3 on configure leaves the call of __setfpucw() out.
   expect_identical(changed("1.2.1", list("src/include/Defn.h" = pasted, "src/unix/sys-unix.c" = fpu)), character())
   expect_identical(changed("0.50-a4", list("src/unix/system.c" = fpu, "src/include/Platform.h.in" = pasted)),

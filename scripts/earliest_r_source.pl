@@ -27,6 +27,8 @@ my @changes = (
   ['src/include/Defn.h', '1.2', '1.2', '"." ## SHLIB_EXT', '"." SHLIB_EXT', $paste],
   ['src/main/gram.c', '0.50-a1', '0.50-a1', 'extern char *malloc(), *realloc();', 'extern void *malloc(), *realloc();',
    'the parser that yacc wrote declares malloc() as the system does'],
+  ['src/main/bind.c', '0.63.2', '0.63.2', 'EnsureString', 'BindEnsureString',
+   'its own EnsureString() has another name than the one that the headers declare', 5],
   # A fault of R 0.49 itself. It stops at the first character without a code in its own font files, so that no
   # PostScript device starts, and R's run of the examples begins with one. R 0.50 reads on, by this same change.
   ['src/unix/PostScript.c', '0.49', '0.49', 'if(nchar < 0) return 0;', 'if(nchar < 0) return 1;',

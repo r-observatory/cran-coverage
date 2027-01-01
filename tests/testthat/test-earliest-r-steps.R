@@ -54,6 +54,14 @@ test_that("R 0.49 halts at an error, as it says, and goes on: such a page did no
   expect_identical(got$facts[2], "pages\tbase\t1 of 2")
 })
 
+test_that("R 0.62, whose archive has no folder tests, runs its examples with two files of 0.62.1, and has no tests", {
+  files <- list("Makefile" = makefile("test-Examples:", "    exit 1"),
+                "tests/Examples/Makefile" = makefile("test-Examples: All-Ex.Rout", "All-Ex.Rout: All-Ex.R", "    ../../bin/R < $< > $@"),
+                "tests/Examples/All-Ex.R" = page("a", "a()"))
+  expect_identical(container_step("examples", "0.62", files, plain_r)$facts, "examples\tbase\tok")
+  expect_identical(container_step("tests", "0.62", files, plain_r)$facts, "tests\tall\tnone")
+})
+
 test_that("a release that made no examples stops, and so does a package's file of examples without any", {
   nothing <- list("tests/Makefile" = makefile("test-Examples:", "    true"))
   got <- container_step("examples", "1.3.1", nothing, plain_r)

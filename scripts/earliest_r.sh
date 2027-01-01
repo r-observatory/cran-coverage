@@ -95,6 +95,7 @@ build() {
     for f in $(find . -name config.guess -o -name config.sub); do
       cp "/usr/share/misc/${f##*/}" "$f"; fact change "${f#./}" "Debian's own, which knows amd64"
     done
+    if [ "$V" = 0.62 ]; then fact change tests/Examples "of R 0.62.1, as its own archive has no folder tests"; fi
     # It compiles mva with a header that it has, but not in the folder where it looks.
     if [ "$V" = 0.50-a4 ]; then mkdir -p include; cp src/include/f2c.h include/; fact change include/f2c.h "a copy of its own src/include/f2c.h"; fi
     flags="$flags -rdynamic -fPIC"
@@ -118,9 +119,9 @@ build() {
     chmod +x /usr/local/bin/perl
     export PATH=$PATH:.
   fi
-  # Up to 1.2.0 it declares a function of readline in another way than readline 5, and up to 0.63 or so it takes
+  # Up to 1.2.2 it declares a function of readline in another way than readline 5, and up to 0.63 or so it takes
   # readline without being asked.
-  if before 1.2.1; then
+  if before 1.2.3; then
     opt='--without-readline'; dpkg --purge libreadline5-dev > /dev/null || stop "could not take readline away"
   fi
   # From 1.6.0 on R's recommended packages are in the same archive. R's own examples use MASS and others.
@@ -163,6 +164,9 @@ examples() {
   if grep -qs '^test-Examples:' $B/tests/Makefile $B/tests/Makefile.common; then
     cd $B/tests && timed examples 2400 $log make -k test-Examples
     grep -a -vE '^(make|  *collecting|  *Extracting)' $log | tail -n 30
+  elif [ "$V" = 0.62 ]; then
+    cd $B/tests/Examples && timed examples 2400 $log make -k test-Examples
+    tail -n 12 $log
   else
     # Up to R 0.61 the goal is the main Makefile's.
     mkdir -p $B/etc/Examples-test

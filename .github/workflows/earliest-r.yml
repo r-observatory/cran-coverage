@@ -158,10 +158,18 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p work/src work/out work/scripts
-          curl -fsSL --retry 3 --retry-all-errors -o R.tar.gz "https://cloud.r-project.org/src/base/$ARCHIVE"
+          cran=https://cloud.r-project.org/src/base
+          curl -fsSL --retry 3 --retry-all-errors -o R.tar.gz "$cran/$ARCHIVE"
           tar -tzf R.tar.gz | sed 's|^\./||; s|^[^/]*/||' > work/files.txt
           tar -xzf R.tar.gz -C work/src --strip-components=1
           sha256sum R.tar.gz | sed "s|R.tar.gz|$ARCHIVE|" | tee work/source.txt
+          # The archive of R 0.62 came out without the folder tests. R 0.62.1's two files that join the examples of the
+          # help pages do that for its pages too. It has no tests to run.
+          if [ "$R_VERSION" = 0.62 ]; then
+            curl -fsSL --retry 3 --retry-all-errors -o next.tar.gz "$cran/R-0/R-0.62.1.tgz"
+            tar -xzf next.tar.gz -C work/src --strip-components=1 R-0.62.1/tests/Examples
+            sha256sum next.tar.gz | sed 's|next.tar.gz|R-0/R-0.62.1.tgz|' | tee -a work/source.txt
+          fi
           cp scripts/earliest_r*.sh scripts/earliest_r*.pl work/scripts/
       # Some of these releases read memory that they never set. Without random addresses each run reads the same there.
       - name: Start Debian 5, without a network
