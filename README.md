@@ -402,7 +402,9 @@ same lines: what R's examples ran (`compiled_examples_pct`), what R's tests ran
   0.62.4 run the examples of base's help pages alone.
 - **Tests.** From 2.0.0 on they are R's own and the checks of the recommended
   packages in its archive, as for R 3.0.0 and later. Before that they are R's own
-  alone. R 0.49 to 0.62 came without tests, and their figures for tests are empty.
+  alone. R 0.49 to 0.62 came without tests, and their figures for tests are empty. The
+  archive of 0.62 also lacks the two files by which R joins its examples. Those of
+  0.62.1 do it for 0.62's own help pages.
 - **Whose code is whose.** As for the later releases, with the folders that R had
   then: `src/math`, `src/applc`, `src/appl.c` and `src/graphics` go to base as well.
   Up to 0.61.3 R came with the same code in Fortran and in C. Only the C was
