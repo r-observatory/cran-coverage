@@ -80,11 +80,12 @@ base_r_relative <- function(file, root) {
 
 #' The base package a file of R's sources belongs to, from its relative name: the package whose
 #' folder holds its R code or compiled code, base for the interpreter's own folders, else NA.
-base_r_owner <- function(file) {
+#' scripts/earliest_r.R gives the packages and folders of releases before 3.0.0.
+base_r_owner <- function(file, packages = BASE_R_PACKAGES, core_dirs = BASE_R_CORE_DIRS) {
   in_pkg <- grepl("^src/library/[^/]+/(R|src)/", file)
   owner <- ifelse(in_pkg, sub("^src/library/([^/]+)/.*$", "\\1", file), NA_character_)
-  owner[!owner %in% BASE_R_PACKAGES] <- NA_character_
-  core <- Reduce(`|`, lapply(BASE_R_CORE_DIRS, function(d) startsWith(file, paste0(d, "/"))),
+  owner[!owner %in% packages] <- NA_character_
+  core <- Reduce(`|`, lapply(core_dirs, function(d) startsWith(file, paste0(d, "/"))),
                  logical(length(file)))
   owner[is.na(owner) & !in_pkg & core] <- "base"
   owner
