@@ -31,29 +31,6 @@ test_that("the list of jobs holds each release with its file", {
                    '[{"release":"1.0","archive":"R-1/R-1.0.0.tgz"},{"release":"2.0.0","archive":"R-2/R-2.0.0.tar.gz"}]')
 })
 
-#' What one release's measuring leaves, in a new folder: gcov's text of each run, the facts, the steps and the names of
-#' R's own source files. `runs` is a list of the text's lines, by run.
-measured <- function(runs, facts = c("system\tgcov\tgcov (Debian 4.3.2-1.1) 4.3.2", "system\tlocale\tC", "system\tversion\t1.3.1",
-                                     "examples\tbase\tok", "tests\tall\ttest-Specific test-Reg"),
-                     files = c("src/main/arithmetic.c", "src/main/gram.y", "src/main/gram.c", "src/nmath/fround.c",
-                               "src/library/mva/src/dblcen.c"), envir = parent.frame()) {
-  dir <- withr::local_tempdir(.local_envir = envir)
-  for (r in names(runs)) {
-    con <- gzfile(file.path(dir, sprintf("gcov-%s.txt.gz", r)), "w")
-    writeLines(runs[[r]], con)
-    close(con)
-  }
-  writeLines(facts, file.path(dir, "facts.tsv"))
-  writeLines(files, file.path(dir, "files.txt"))
-  writeLines(c("configure 10 0", "make 100 0", "examples 30 2"), file.path(dir, "steps.tsv"))
-  dir
-}
-#' gcov's text on one file, as scripts/earliest_r.sh keeps it: `counts` has each line's count, by its number.
-report <- function(source, ...) {
-  counts <- c(...)
-  c(sprintf("        -:    0:Source:%s", source), sprintf("%9s:%5s:", ifelse(counts == 0, "#####", counts), names(counts)))
-}
-
 test_that("a line counts as run when a run of it has a count, and the three shares are of the same lines", {
   arithmetic <- function(...) c("@@OBJ src/main", report("arithmetic.c", ...), report("/usr/include/bits/mathcalls.h", "300" = 5))
   dir <- measured(list(start = arithmetic("10" = 1, "11" = 0, "12" = 0, "13" = 0, "14" = 0),
@@ -152,12 +129,6 @@ test_that("a release that has no tests has no figure for them, and either is the
   expect_identical(list(row$compiled_lines_total, row$compiled_either_covered, row$compiled_either_pct), list(2L, 1L, 50))
 })
 
-# A release that can be published: R starts with 1 of 40 lines of base, and its examples and its tests run more.
-sound <- function(envir = parent.frame(), ...) {
-  lines <- function(run) c("@@OBJ src/main", report("arithmetic.c", stats::setNames(as.integer(1:40 <= run), 1:40)))
-  runs <- utils::modifyList(list(start = lines(1), examples = lines(20), tests = lines(30)), list(...))
-  measured(runs, envir = envir)
-}
 faults_of <- function(dir, release = "1.3.1") earliest_r_faults(earliest_r_rows(dir, release), release)
 
 test_that("a release that was measured whole has no fault", {
@@ -206,16 +177,6 @@ test_that("a package that neither examples nor tests run is a fault, unless conf
   expect_true(all(nzchar(EARLIEST_R_NOT_RUN$why)))
 })
 
-#' Rows of `releases` like those earliest_r_rows() makes, in a shard of their own.
-run_db <- function(releases, pct = 50, envir = parent.frame()) {
-  path <- withr::local_tempfile(fileext = ".db", .local_envir = envir)
-  row <- earliest_r_rows(sound(), "1.3.1")$summary
-  rows <- do.call(rbind, lapply(releases, function(r) transform(row, version = r, r_version = r, compiled_examples_pct = pct)))
-  con <- open_db(path)
-  upsert_coverage(con, rows, NULL, NULL)
-  DBI::dbDisconnect(con)
-  path
-}
 rows_in <- function(path, what = "version, package, compiled_examples_pct") {
   con <- DBI::dbConnect(RSQLite::SQLite(), path)
   on.exit(DBI::dbDisconnect(con))
@@ -223,22 +184,22 @@ rows_in <- function(path, what = "version, package, compiled_examples_pct") {
 }
 
 test_that("a run's rows go into the group's shard, each release's in place of all it had", {
-  shard <- run_db(c("1.3", "1.3.1"))
+  shard <- earliest_r_run_db(c("1.3", "1.3.1"))
   con <- open_db(shard)
   upsert_coverage(con, transform(earliest_r_rows(sound(), "1.3.1")$summary, package = "mva"), NULL, NULL)
   DBI::dbDisconnect(con)
-  expect_identical(earliest_r_merge(run_db(c("1.3.1", "2.0.0"), pct = 60), shard), c("1.3.1", "2.0.0"))
+  expect_identical(earliest_r_merge(earliest_r_run_db(c("1.3.1", "2.0.0"), function(d) transform(d, compiled_examples_pct = 60)), shard), c("1.3.1", "2.0.0"))
   expect_identical(rows_in(shard), data.frame(version = c("1.3", "1.3.1", "2.0.0"), package = "base", compiled_examples_pct = c(50, 60, 60)))
   first <- withr::local_tempfile(fileext = ".db")
-  earliest_r_merge(run_db("1.3"), first)
+  earliest_r_merge(earliest_r_run_db("1.3"), first)
   expect_identical(rows_in(first)$version, "1.3")
 })
 
 test_that("rows of R 3.0.0 or later, and of a release that isn't one of the 89, never reach the shard", {
-  shard <- run_db("1.3")
-  expect_error(earliest_r_merge(run_db(c("1.3.1", "3.0.0")), shard), "has rows of 3.0.0, which scripts/base_r.R measures", fixed = TRUE)
-  expect_error(earliest_r_merge(run_db("2.15.1-w"), shard), "has rows of 2.15.1-w, which is not in EARLIEST_R_RELEASES", fixed = TRUE)
-  bad <- run_db("1.3.1")
+  shard <- earliest_r_run_db("1.3")
+  expect_error(earliest_r_merge(earliest_r_run_db(c("1.3.1", "3.0.0")), shard), "has rows of 3.0.0, which scripts/base_r.R measures", fixed = TRUE)
+  expect_error(earliest_r_merge(earliest_r_run_db("2.15.1-w"), shard), "has rows of 2.15.1-w, which is not in EARLIEST_R_RELEASES", fixed = TRUE)
+  bad <- earliest_r_run_db("1.3.1")
   con <- open_db(bad)
   DBI::dbExecute(con, "UPDATE coverage_summary SET catalogue = NULL")
   DBI::dbDisconnect(con)
@@ -249,17 +210,14 @@ test_that("rows of R 3.0.0 or later, and of a release that isn't one of the 89, 
 test_that("a run's results become one set of rows, with the check's apart, and its faults are listed", {
   raw <- withr::local_tempdir()
   out <- withr::local_tempdir()
-  keep <- function(dir, release) withr::with_dir(dir, utils::tar(file.path(raw, sprintf("earliest-r-raw-%s.tar.gz", release)), compression = "gzip", tar = "internal"))
-  says <- function(dir, version) writeLines(sub("version\t1.3.1", paste0("version\t", version), readLines(file.path(dir, "facts.tsv"))), file.path(dir, "facts.tsv"))
-  check <- sound()
-  says(check, "3.0.0")
-  keep(sound(), "1.3.1")
-  keep(check, "3.0.0")
+  keep <- function(release, ...) file.copy(earliest_r_raw(release, ...), file.path(raw, sprintf("earliest-r-raw-%s.tar.gz", release)))
+  keep("1.3.1")
+  keep("3.0.0")
   expect_identical(earliest_r_collect(c("1.3.1", "3.0.0"), raw, out), character())
   expect_identical(rows_in(file.path(out, "earliest-r.db"))$version, "1.3.1")
   expect_identical(rows_in(file.path(out, "check-3.0.0.db"))$version, "3.0.0")
 
-  keep(sound(), "1.3")
+  keep("1.3", "1.3.1")
   faults <- earliest_r_collect(c("1.3.1", "1.3", "1.4", "3.0.0"), raw, out)
   expect_identical(faults, c("R 1.3: it says that it is R 1.3.1", "R 1.4: it was not measured to its end; its job's log says why"))
   # What was measured is there to look at all the same.

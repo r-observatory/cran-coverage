@@ -7,7 +7,7 @@ name: Coverage of the earliest releases of R
 on:
   # For trying it only: to be taken out again.
   push:
-    branches: [measure-the-earliest-r]
+    branches: [measure-the-earliest-r-not-now]
   workflow_dispatch:
     inputs:
       releases:
@@ -150,7 +150,8 @@ jobs:
             source scripts/leg_release.sh
             with_retries 3 30 gh release download "$INTERNAL_TAG" --pattern earliest-r-image.tar.zst --dir image --clobber
           fi
-          echo "$IMAGE_SHA256  image/earliest-r-image.tar.zst" | sha256sum -c -
+          got=$(sha256sum < image/earliest-r-image.tar.zst | cut -d' ' -f1)
+          if [ "$got" != "$IMAGE_SHA256" ]; then echo "the image has the sum $got, not $IMAGE_SHA256" >&2; exit 1; fi
           zstd -dcq image/earliest-r-image.tar.zst | docker load
           rm -f image/earliest-r-image.tar.zst
       - name: R's source, from CRAN
@@ -262,7 +263,7 @@ jobs:
           if [ ! -e out/earliest-r.db ]; then
             echo "no row of any of the releases" >> out/faults.txt
           elif ! Rscript scripts/compare_earliest_r.R "${table[@]}" > out/earliest-r-summary.md 2> compare.err; then
-            tail -n 1 compare.err >> out/faults.txt
+            grep -v '^Execution halted' compare.err | tail -n 1 >> out/faults.txt
           fi
           cat out/earliest-r-summary.md || true
           if [ -s out/faults.txt ]; then
@@ -358,7 +359,7 @@ jobs:
           names=$(gh api --paginate "repos/$GH_REPO/actions/runs/$MEASURED_BY/artifacts?per_page=100" --jq '.artifacts[].name')
           if grep -qx earliest-r-image <<<"$names"; then
             with_retries 3 30 gh run download "$MEASURED_BY" --name earliest-r-image --dir image
-            if ! echo "$sha256  image/earliest-r-image.tar.zst" | sha256sum -c -; then
+            if [ "$(sha256sum < image/earliest-r-image.tar.zst | cut -d' ' -f1)" != "$sha256" ]; then
               echo "these releases were measured in another image than the one of EARLIEST_R_IMAGE_SHA256 in scripts/config.R" >&2
               exit 1
             fi

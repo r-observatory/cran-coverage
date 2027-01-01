@@ -1,0 +1,48 @@
+name: Trial only, where the texts to change are
+on:
+  push:
+    branches: [measure-the-earliest-r]
+permissions:
+  contents: read
+jobs:
+  survey:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Each text in each release
+        shell: bash
+        run: |
+          set -uo pipefail
+          releases=$(sed -n '/^EARLIEST_R_RELEASES/,/)$/p' scripts/config.R | grep -oE '"[^"]+"' | tr -d '"')
+          one() {
+            v=$1
+            case $v in 0.49|0.50-a*|*.*.*) f=$v ;; *) f=$v.0 ;; esac
+            case $v in 0.*|1.*) e=tgz ;; *) e=tar.gz ;; esac
+            mkdir -p "s/$v"
+            curl -fsSL --retry 3 "https://cloud.r-project.org/src/base/R-${v%%.*}/R-$f.$e" | tar -xz -C "s/$v" --strip-components=1 || echo "FAILED $v"
+            cd "s/$v" || exit
+            {
+              for t in '__setfpucw(_FPU_IEEE);' '__setfpucw(_FPU_DEFAULT);' '#x ## "_"' '"." ## SHLIBEXT' 'if(nchar < 0) return 0;' \
+                       '"\\keyword\{datasets\}"' '#ifdef _ZLIB_H' 'extern char *malloc(), *realloc();' '## "' '" ##'; do
+                grep -rnF --include='*.c' --include='*.h' --include='*.in' --include='*.pm' --include='*.y' -- "$t" . | grep -v windows | cut -c1-150 | sed "s|^|$v\t$t\t|"
+              done
+              grep -n -B6 -A1 '__setfpucw(_FPU_IEEE);' src/unix/sys*.c | grep '#if' | sed "s|^|$v\tguard\t|"
+              grep -n 'HAVE___SETFPUCW\|setfpucw' configure | head -3 | sed "s|^|$v\tconfigure\t|"
+              find src -name '*.c' | xargs perl -ne 'if (/^[^"]*("[^"]*"[^"]*)*"[^"]*$/ && !/\\$/ && !/["\x27]"["\x27]|\\"/ && !/^\s*(\/?\*|\/\/)/) { print "$ARGV:$.:", substr($_, 0, 90) } close ARGV if eof' | head -12 | sed "s|^|$v\tstring\t|"
+              ls src | tr '\n' ' ' | sed "s|^|$v\tfolders\t|"; echo
+              ls -d src/library/*/src* 2>/dev/null | tr '\n' ' ' | sed "s|^|$v\tcode\t|"; echo
+              ls src/library/Recommended/*.tgz 2>/dev/null | wc -l | sed "s|^|$v\trecommended\t|"
+            } > "../$v.txt" 2>&1
+            cd .. && rm -rf "$v"
+          }
+          export -f one
+          for v in $releases; do echo "$v"; done | xargs -P 6 -I{} bash -c 'one {}'
+          for v in $releases; do cat "s/$v.txt"; done > survey.txt
+          wc survey.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: survey
+          path: survey.txt
