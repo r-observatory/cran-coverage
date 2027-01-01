@@ -13,6 +13,8 @@ CORE = ("src/main/", "src/nmath/", "src/appl/", "src/unix/", "src/math/", "src/a
 LINE = re.compile(r"\s*([0-9]+|#####|=====|-)\*?:\s*(\d+):")
 shipped = {re.sub(r"^(\./)?[^/]+/", "", n.rstrip("\n")) for n in open(listing, errors="replace")}
 
+copies = {}
+
 
 def owner(f):
     m = re.match(r"src/library/([^/]+)/src(?:-c)?/", f)
@@ -42,7 +44,15 @@ def read(name):
                         # a parser's #line can name a folder of the one who made it, such as ../../../R/src/main/gram.y
                         parts = file.split("/")
                         file = next((p for i in range(len(parts) - 1) if (p := "/".join(parts[i:])) in shipped), file)
-                    keep = file in shipped and not file.startswith("tests/")
+                    # R 0.50 to 0.61 has its Fortran as C too, in a folder of its own, and copies it where it is compiled.
+                    if file.startswith("/w/src/src/") and file not in copies:
+                        same = [n for n in shipped if n.startswith("src/") and n.endswith("/" + os.path.basename(file))]
+                        copies[file] = file[len("/w/src/"):] if len(same) == 1 else ""
+                        if copies[file]:
+                            print(f"COPY|{version}|{image}|{copies[file]}|of {same[0]}")
+                    copied = bool(copies.get(file))
+                    file = copies.get(file) or file
+                    keep = (copied or file in shipped) and not file.startswith("tests/")
                 continue
             if count == "-":
                 continue

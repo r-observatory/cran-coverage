@@ -9,6 +9,8 @@ IFS=. read -r a b c <<< "${V%%[-a-z]*}"; N=$((a * 10000 + b * 100 + ${c:-0}))
 export PATH=/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin HOME=/root DISPLAY=:99 TZ=Europe/Vienna DEBIAN_FRONTEND=noninteractive
 if [ "$N" -ge 20100 ]; then export LANG=en_US.UTF-8; else export LANG=C; fi
 if [ "$N" -ge 10000 ]; then quiet=--vanilla; else quiet=--no-save; fi
+# R 0.60 and 0.61 end at once, with code 0, without these two.
+case $V in 0.6[01]*) quiet='-nosave -norestore' ;; esac
 say() { echo "$1|$V|$IMG|$2"; }
 
 # limit <seconds> <command...>: ends the command and all it started when the time is over, with code 124.
@@ -211,7 +213,11 @@ tests)
   # R 0.60 to 0.64 or so has one list of files and no goal for it.
   if [ -z "${goals// /}" ]; then goals=$(echo 'print-out: ; @echo $(TESTout)' | make -s -f Makefile -f - print-out 2> /dev/null); fi
   say NOTE "goals: $goals"
-  for g in $goals; do timed "$g" 2400 $log make -k $g; done
+  for g in $goals; do
+    timed "$g" 2400 $log make -k $g && continue
+    # It has two halves, and a failure in the first one keeps make from the second.
+    if [ $g = test-Specific ] && grep -qs '^test-Specific-sloppy:' Makefile; then timed "$g-sloppy" 1200 $log make -k $g-sloppy; fi
+  done
   # The tests in the packages' own folders, as tools::testInstalledPackage() runs them.
   for d in $B/src/library/*/tests; do
     [ -d "$d" ] || continue
