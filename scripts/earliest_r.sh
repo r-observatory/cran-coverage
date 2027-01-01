@@ -130,11 +130,11 @@ build() {
   fi
   # Up to 1.4.1 it looks for Tk's headers in a folder of Tk's own. Debian has them in Tcl's.
   if before 1.5.0; then ln -s tcl8.4 /usr/include/tk8.4; fi
-  # And 1.1 looks for both in no folder at all, and for libraries without a version in their names.
-  if before 1.2.0; then
+  # 1.1 and 1.1.1 try Tk's headers without the folder of Tcl's, and 1.1 finds the two's settings only in /usr/lib.
+  case $V in 1.1*)
     export CPATH=/usr/include/tcl8.4
-    for n in tcl tk; do ln -s lib${n}8.4.so /usr/lib/lib$n.so; done
-  fi
+    for n in tcl tk; do ln -s ${n}8.4/${n}Config.sh /usr/lib/${n}Config.sh; done ;;
+  esac
   # From 1.6.0 on R's recommended packages are in the same archive. R's own examples use MASS and others.
   if before 1.6.0; then opt="$opt --without-recommended-packages"; fi
   for n in tcl tk; do s=$(find /usr/lib -name ${n}Config.sh | head -1); opt="$opt --with-$n-config=$s"; done
