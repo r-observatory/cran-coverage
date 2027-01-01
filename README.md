@@ -95,7 +95,7 @@ The keys are what a row stands for; the three `coverage_` tables declare none.
   code R's examples ran, `compiled_either_covered` and `compiled_either_pct` how much
   the examples or the tests ran. All are out of `compiled_lines_total`, as
   `compiled_lines_covered` is, which stays what R's tests ran. `example_pages` and
-  `example_pages_ok` are for releases before 3.0.0, and no row has them yet.
+  `example_pages_ok` are for releases before 3.0.0 alone.
 
 ## Updates
 
@@ -160,7 +160,8 @@ base, compiler, datasets, graphics, grDevices, grid, methods, parallel,
 splines, stats, stats4, tcltk, tools and utils. It measures one release of R in
 each run: the current one, or by hand any release from 3.0.0 on. covr 4 asks for
 R 4.1.0, so for a release before that the run adapts it (see "Releases before
-4.1.0" below).
+4.1.0" below). R 0.49 to 2.15.3 have a workflow of their own, which counts their
+compiled code alone (see "The earliest releases of R" below).
 
 Once a week it looks at the current release (from r-hub), and measures it only
 when it has not been measured with the covr of the pinned PPM snapshot. So a new
@@ -182,9 +183,9 @@ Each package gets one row in the same three tables as CRAN packages, named by
 the package and R's version, with `catalogue` set to `r`. Everything that
 counts CRAN packages leaves those rows out.
 
-Each release of R has three files of its own on `internal-covr4`. This workflow
-makes them. `compiled-by-examples.yml` (below) can add four figures to the first, and
-nothing else writes them. For R 4.5.3 they are:
+Each release of R from 3.0.0 on has three files of its own on `internal-covr4`. This
+workflow makes them. `compiled-by-examples.yml` (below) can add four figures to the
+first, and nothing else writes them. For R 4.5.3 they are:
 
 - `cran-coverage-shard-base-r-4.5.3.db`: the 14 rows, with their files and
   functions. The merge in `update.yml` takes every shard, and these come after
@@ -372,6 +373,82 @@ nothing here applies.
   error in 3.0.x, after its last line, and parallel gets `test_error`. Its figures
   lose nothing by it: to R CMD check parallel has one test file, `Master.R`, which
   runs the others itself and goes on after one that fails.
+
+### The earliest releases of R
+
+`.github/workflows/earliest-r.yml` measures R 0.49 to 2.15.3: the 88 releases in
+R's own list, as r-hub has it, and 0.60.1, which that list lacks. covr can't run in
+them, so nothing is known of their R code. gcov alone counts their compiled code,
+and every column that only covr can fill is empty. It runs by hand only, as these
+releases don't change.
+
+Each package with compiled code gets a row per release, with `catalogue` set to
+`r` and under the name it had then. ctest, eda, lqs, modreg, mva, nls and ts are
+such names; R 1.9.0 has none of them any more. Each row has three shares, all of the
+same lines: what R's examples ran (`compiled_examples_pct`), what R's tests ran
+(`compiled_line_pct`), and what either of them ran (`compiled_either_pct`).
+
+- **The system.** All are built and run in Debian 5 of 2009, for 64 bits, with gcc
+  4.3, without optimisation and without a network. The image is made once, by
+  `scripts/earliest_r_image.sh`, and kept on `internal-covr4` as
+  `earliest-r-image.tar.zst`, with the list of its packages. Its sha256 is in
+  `scripts/config.R`, and the measuring takes no other image.
+- **The steps.** `scripts/earliest_r.sh` builds the release, starts R once, runs its
+  examples, then its tests, and notes gcov's counts after each. A process that
+  crashes or is killed leaves no counts.
+- **Examples.** R runs all examples of a package in one go, and an error ends it. Then
+  each help page of that package is run by itself, and the row says how many there
+  were (`example_pages`) and how many ended well (`example_pages_ok`). R 0.49 to
+  0.62.4 run the examples of base's help pages alone.
+- **Tests.** From 2.0.0 on they are R's own and the checks of the recommended
+  packages in its archive, as for R 3.0.0 and later. Before that they are R's own
+  alone. R 0.49 to 0.62 came without tests, and their figures for tests are empty.
+- **Whose code is whose.** As for the later releases, with the folders that R had
+  then: `src/math`, `src/applc`, `src/appl.c` and `src/graphics` go to base as well.
+  Up to 0.61.3 R came with the same code in Fortran and in C. Only the C was
+  compiled, and only it is counted.
+- **Changes to R's source.** `scripts/earliest_r_source.pl` has all of them, each with
+  its releases and the reason. They let old code be built and run by gcc 4.3, Perl
+  5.10 and a 64-bit system. One mends a fault of R 0.49 itself, whose PostScript
+  device, in which its examples draw, doesn't start; R 0.50 has the same change. None
+  adds or takes away a line that gcov counts. If a text to change isn't there just as often
+  as expected, the release stops before the build.
+- **What stops a run.** A release whose R did no more than start; a package of which
+  neither examples nor tests ran a line, unless `EARLIEST_R_NOT_RUN` in
+  `scripts/config.R` has it with the reason; a step that its time limit ended; a
+  release that isn't one of the 89; and a row of R 3.0.0 or later, which would take
+  the place of one of `base-r.yml`.
+- **The check.** With all 89, R 3.0.0 is measured this way too. Its shares must be
+  within 1.5 points of its published ones, all packages together. Its rows are not
+  published.
+
+All these releases share one shard, `cran-coverage-shard-earliest-r.db`, as a
+release on GitHub holds 1,000 files at most. What the rows were made of is in a file
+per release, `earliest-r-raw-<release>.tar.gz`, with gcov's counts for every line.
+`earliest-r-summary.md` is the table of all releases. All are on `internal-covr4`.
+
+```
+gh workflow run earliest-r.yml
+gh run download <run id> -n earliest-r -D earliest-r
+gh workflow run earliest-r.yml -f from_run=<run id> -f publish=true
+```
+
+The first line measures all 89 and R 3.0.0, and publishes nothing. `-f releases="1.0
+2.15.3"` measures only these. The last line publishes what that run measured, and
+measures nothing. Look at `earliest-r-summary.md` in between: it has a table of all
+releases, one per package, and each change from a release to the next of 3 points or
+more, or 8 for a package. `-f build_image=true` makes the image anew. Its sum has to
+go into `scripts/config.R` before that run can be published.
+
+Like that of `base-r.yml`, the `publish` job waits for any `update.yml` run, and a newer
+one queued behind it can cancel the wait. Then give the last line again. It sends only
+what the release doesn't have yet, so the same run can be published more than once. The
+rows reach the public database with the next `update.yml` run.
+
+`gh` deletes an old file before it uploads the new one. When the upload of the shard
+fails or is cut off, the run keeps the shard with all its releases for 90 days, and its
+log and summary have the commands that put it back. Until then the public database keeps
+its rows, and no other run makes a new shard from a few releases alone.
 
 ## Feedback
 

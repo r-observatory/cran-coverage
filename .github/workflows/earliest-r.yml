@@ -1,0 +1,471 @@
+name: Coverage of the earliest releases of R
+# Measures the compiled code of R 0.49 to 2.15.3, which covr can't: each release
+# is built with gcov in a Debian of 2009, runs its own examples and its own
+# tests, and gcov counts. By hand only, as these releases no longer change. All
+# of them share one shard on the internal release, which update.yml's merge folds
+# in after CRAN's. See "The earliest releases of R" in README.md.
+on:
+  workflow_dispatch:
+    inputs:
+      releases:
+        description: "Releases to measure, e.g. \"1.0 2.15.3\", named as in EARLIEST_R_RELEASES in scripts/config.R. Empty: all 89, and R 3.0.0 as a check."
+        type: string
+        default: ""
+      publish:
+        description: "Put the rows on the internal release. Off, the run only measures, for a look first."
+        type: boolean
+        default: false
+      from_run:
+        description: "Measure nothing, and publish the results of this earlier run of this workflow."
+        type: string
+        default: ""
+      build_image:
+        description: "Build the image anew and measure in it, not in the one on the internal release. Then all releases are to be measured."
+        type: boolean
+        default: false
+permissions:
+  contents: read
+env:
+  INTERNAL_TAG: internal-covr4
+  # The same image and snapshot as update.yml; tests/check-pins.sh checks both.
+  PACKAGE_SOURCE: ppm
+  PPM_SNAPSHOT: "2026-12-12"
+jobs:
+  plan:
+    if: ${{ !inputs.from_run }}
+    runs-on: ubuntu-latest
+    container: rocker/r2u:noble@sha256:cba79a1ae43bc489581624a88d70944e33038b7997c6d58776fc41073c275360
+    timeout-minutes: 10
+    outputs:
+      jobs: ${{ steps.plan.outputs.jobs }}
+      releases: ${{ steps.plan.outputs.releases }}
+      base_image: ${{ steps.plan.outputs.base_image }}
+      image_sha256: ${{ steps.plan.outputs.image_sha256 }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Which releases?
+        id: plan
+        env:
+          ASKED: ${{ inputs.releases }}
+          BUILD_IMAGE: ${{ inputs.build_image && 'true' || 'false' }}
+        run: |
+          set -euo pipefail
+          Rscript -e '
+            for (s in c("config.R", "earliest_r.R")) source(file.path("scripts", s))
+            releases <- earliest_r_asked(Sys.getenv("ASKED"))
+            if (Sys.getenv("BUILD_IMAGE") == "false" && !nzchar(EARLIEST_R_IMAGE_SHA256)) {
+              stop("no image has been kept yet: run this with build_image", call. = FALSE)
+            }
+            writeLines(c(paste0("jobs=", earliest_r_jobs(releases)), paste("releases", paste(releases, collapse = " "), sep = "="),
+                         paste0("base_image=", EARLIEST_R_BASE_IMAGE), paste0("image_sha256=", EARLIEST_R_IMAGE_SHA256)))
+          ' | tee -a "$GITHUB_OUTPUT"
+
+  image:
+    needs: plan
+    if: ${{ inputs.build_image }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      BASE_IMAGE: ${{ needs.plan.outputs.base_image }}
+    outputs:
+      sha256: ${{ steps.keep.outputs.sha256 }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Debian 5 with what the releases are built with
+        run: |
+          set -euo pipefail
+          docker pull -q "$BASE_IMAGE"
+          gateway=$(docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}')
+          python3 -I scripts/debian_archive_proxy.py "$gateway" 3142 > proxy.log 2>&1 &
+          docker run --name old -v "$PWD/scripts:/scripts:ro" -e http_proxy="http://$gateway:3142" "$BASE_IMAGE" \
+            bash /scripts/earliest_r_image.sh > image.log 2>&1 || { tail -n 40 image.log proxy.log; exit 1; }
+          docker commit old earliest-r > /dev/null
+      - name: The image as one file, its sum and the packages in it
+        id: keep
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          docker run --rm earliest-r cat /packages.txt > out/earliest-r-image-packages.txt
+          docker save earliest-r | zstd -q -T0 -15 > out/earliest-r-image.tar.zst
+          ls -l out
+          sha256=$(sha256sum < out/earliest-r-image.tar.zst | cut -d' ' -f1)
+          echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
+          echo "The image's sum, for EARLIEST_R_IMAGE_SHA256 in scripts/config.R before it is published: \`$sha256\`" >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep the image
+        uses: actions/upload-artifact@v7
+        with:
+          name: earliest-r-image
+          path: out/earliest-r-image*
+          compression-level: 0
+          retention-days: 90
+          if-no-files-found: error
+
+  measure:
+    name: R ${{ matrix.release }}
+    needs: [plan, image]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.image.result == 'success' || (needs.image.result == 'skipped' && !inputs.build_image)) }}
+    runs-on: ubuntu-latest
+    # The steps' own limits are below this together, so that a slow one meets its own first and the logs are kept.
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      max-parallel: 13
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.jobs) }}
+    env:
+      R_VERSION: ${{ matrix.release }}
+      ARCHIVE: ${{ matrix.archive }}
+      IMAGE_SHA256: ${{ needs.image.outputs.sha256 || needs.plan.outputs.image_sha256 }}
+      GH_REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        if: inputs.build_image
+        with:
+          name: earliest-r-image
+          path: image
+      - name: The image, as the sum in config.R says
+        run: |
+          set -euo pipefail
+          mkdir -p image
+          if [ ! -e image/earliest-r-image.tar.zst ]; then
+            SHARD_INDEX=earliest-r
+            source scripts/leg_release.sh
+            with_retries 3 30 gh release download "$INTERNAL_TAG" --pattern earliest-r-image.tar.zst --dir image --clobber
+          fi
+          got=$(sha256sum < image/earliest-r-image.tar.zst | cut -d' ' -f1)
+          if [ "$got" != "$IMAGE_SHA256" ]; then echo "the image has the sum $got, not $IMAGE_SHA256" >&2; exit 1; fi
+          zstd -dcq image/earliest-r-image.tar.zst | docker load
+          rm -f image/earliest-r-image.tar.zst
+      - name: R's source, from CRAN
+        run: |
+          set -euo pipefail
+          mkdir -p work/src work/out work/scripts
+          cran=https://cloud.r-project.org/src/base
+          curl -fsSL --retry 3 --retry-all-errors -o R.tar.gz "$cran/$ARCHIVE"
+          tar -tzf R.tar.gz | sed 's|^\./||; s|^[^/]*/||' > work/files.txt
+          tar -xzf R.tar.gz -C work/src --strip-components=1
+          sha256sum R.tar.gz | sed "s|R.tar.gz|$ARCHIVE|" | tee work/source.txt
+          # The archive of R 0.62 came out without the folder tests. R 0.62.1's two files that join the examples of the
+          # help pages do that for its pages too. It has no tests to run.
+          if [ "$R_VERSION" = 0.62 ]; then
+            curl -fsSL --retry 3 --retry-all-errors -o next.tar.gz "$cran/R-0/R-0.62.1.tgz"
+            tar -xzf next.tar.gz -C work/src --strip-components=1 R-0.62.1/tests/Examples
+            sha256sum next.tar.gz | sed 's|next.tar.gz|R-0/R-0.62.1.tgz|' | tee -a work/source.txt
+          fi
+          cp scripts/earliest_r*.sh scripts/earliest_r*.pl work/scripts/
+      # Some of these releases read memory that they never set. Without random addresses each run reads the same there.
+      - name: Start Debian 5, without a network
+        run: |
+          set -euo pipefail
+          sudo sysctl -w kernel.randomize_va_space=0
+          docker run -d --name old --network none -v "$PWD/work:/w" -e R_VERSION earliest-r sleep 1000000
+          docker exec -d old Xvfb :99 -screen 0 1280x1024x24
+          echo "step=docker exec old bash /w/scripts/earliest_r.sh" >> "$GITHUB_ENV"
+      - name: Build R with gcov
+        timeout-minutes: 80
+        run: $step build
+      - name: R's examples
+        timeout-minutes: 70
+        run: $step examples
+      - name: R's tests
+        timeout-minutes: 120
+        run: $step tests
+      - name: The checks of R's recommended packages
+        timeout-minutes: 45
+        run: $step recommended
+      - name: The release's results as one file
+        run: |
+          set -euo pipefail
+          sudo chown -R "$(id -u)" work/out
+          cp work/files.txt work/source.txt work/out/
+          cd work/out
+          { echo "### R $R_VERSION"; echo; echo "| Step | Minutes | Exit code |"; echo "|---|---:|---:|"
+            awk '{printf "| %s | %.1f | %s |\n", $1, $2 / 60, $3}' steps.tsv; } >> "$GITHUB_STEP_SUMMARY"
+          tar -czf "../earliest-r-raw-$R_VERSION.tar.gz" facts.tsv steps.tsv files.txt source.txt gcov-*.txt.gz
+          ls -l ..
+      - name: Keep them
+        uses: actions/upload-artifact@v7
+        with:
+          name: earliest-r-raw-${{ matrix.release }}
+          path: work/earliest-r-raw-${{ matrix.release }}.tar.gz
+          compression-level: 0
+          retention-days: 90
+          if-no-files-found: error
+      # With what a run that stopped had counted by then.
+      - name: Keep the logs and the output of what failed
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: earliest-r-logs-${{ matrix.release }}
+          path: work/out/
+          retention-days: 14
+          if-no-files-found: ignore
+
+  # Puts the releases together and looks for what must not be published. It says so for a release that stopped too, and
+  # then fails, with what the other ones gave kept.
+  collect:
+    needs: [plan, measure]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.measure.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    container: rocker/r2u:noble@sha256:cba79a1ae43bc489581624a88d70944e33038b7997c6d58776fc41073c275360
+    timeout-minutes: 60
+    env:
+      GH_REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      RELEASES: ${{ needs.plan.outputs.releases }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Tools
+        run: |
+          set -euo pipefail
+          apt-get update -qq || true
+          apt-get install -y --no-install-recommends gh jq libcurl4-openssl-dev libssl-dev
+          Rscript -e '
+            source("scripts/config.R"); source("scripts/coverage.R")
+            use_ppm_source()
+            install.packages(c("DBI", "RSQLite"))
+            if (!all(vapply(c("DBI", "RSQLite"), requireNamespace, logical(1), quietly = TRUE))) quit(status = 1)
+          '
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: earliest-r-raw-*
+          merge-multiple: true
+          path: out
+      - name: The rows of every release, and what must not be published
+        run: |
+          set -euo pipefail
+          Rscript -e '
+            for (s in c("config.R", "export.R", "base_r.R", "earliest_r.R")) source(file.path("scripts", s))
+            releases <- strsplit(Sys.getenv("RELEASES"), " ", fixed = TRUE)[[1]]
+            writeLines(earliest_r_collect(releases, raw = "out", out = "out"), "out/faults.txt")'
+          table=(out/earliest-r.db)
+          if [ -e out/check-3.0.0.db ]; then
+            SHARD_INDEX=base-r-3.0.0
+            source scripts/leg_release.sh
+            with_retries 3 30 gh release download "$INTERNAL_TAG" --pattern "$SHARD_ASSET" --dir . --clobber
+            table+=(out/check-3.0.0.db "$SHARD_ASSET")
+          fi
+          if [ ! -e out/earliest-r.db ]; then
+            echo "no row of any of the releases" >> out/faults.txt
+          elif ! Rscript scripts/compare_earliest_r.R "${table[@]}" > out/earliest-r-summary.md 2> compare.err; then
+            grep -v '^Execution halted' compare.err | tail -n 1 >> out/faults.txt
+          fi
+          cat out/earliest-r-summary.md || true
+          if [ -s out/faults.txt ]; then
+            { echo "## Not to be published"; echo; sed 's/^/- /' out/faults.txt; echo; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          cat out/earliest-r-summary.md >> "$GITHUB_STEP_SUMMARY" || true
+          if [ -s out/faults.txt ]; then
+            sed 's/^/::error::/' out/faults.txt
+            exit 1
+          fi
+          rm out/faults.txt
+      - name: Keep the rows, the table and what the rows were made of
+        uses: actions/upload-artifact@v7
+        with:
+          name: earliest-r
+          path: |
+            out/earliest-r.db
+            out/check-3.0.0.db
+            out/earliest-r-summary.md
+            out/earliest-r-raw-*.tar.gz
+          retention-days: 90
+          if-no-files-found: error
+      - name: Keep what there is when it must not be published
+        if: ${{ !success() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: earliest-r-stopped
+          path: |
+            out/earliest-r.db
+            out/check-3.0.0.db
+            out/earliest-r-summary.md
+            out/faults.txt
+            out/earliest-r-raw-*.tar.gz
+          retention-days: 90
+          if-no-files-found: ignore
+
+  # Only when asked. It waits for update.yml's run, which merges the shards. With from_run it publishes what that run
+  # measured and someone has looked at.
+  publish:
+    needs: collect
+    if: >-
+      !cancelled() && inputs.publish
+      && (needs.collect.result == 'success' || (inputs.from_run != '' && needs.collect.result == 'skipped'))
+    permissions:
+      contents: write
+      actions: read
+    runs-on: ubuntu-latest
+    container: rocker/r2u:noble@sha256:cba79a1ae43bc489581624a88d70944e33038b7997c6d58776fc41073c275360
+    timeout-minutes: 75
+    concurrency:
+      group: cran-coverage-update
+      cancel-in-progress: false
+    env:
+      GH_REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      MEASURED_BY: ${{ inputs.from_run || github.run_id }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Tools
+        run: |
+          set -euo pipefail
+          apt-get update -qq || true
+          apt-get install -y --no-install-recommends gh jq procps libcurl4-openssl-dev libssl-dev
+          Rscript -e '
+            source("scripts/config.R"); source("scripts/coverage.R")
+            use_ppm_source()
+            install.packages(c("DBI", "RSQLite"))
+            if (!all(vapply(c("DBI", "RSQLite"), requireNamespace, logical(1), quietly = TRUE))) quit(status = 1)
+          '
+      - uses: actions/download-artifact@v8
+        with:
+          name: earliest-r
+          path: out
+          run-id: ${{ env.MEASURED_BY }}
+          github-token: ${{ github.token }}
+      # The image first, if the run built it, then what the rows were made of, one file per release, and the shard last.
+      # So no row is there without them. Only what the release doesn't have yet is sent, since gh deletes an old file
+      # before it uploads the new one: a run that breaks off can be published again. The shard is taken from the release
+      # anew, as it may have changed while this job waited. The step ends before the job does, so those after it can run.
+      - name: Put the image, the releases' results and the shard on the internal release
+        timeout-minutes: 60
+        run: |
+          set -euo pipefail
+          mkdir -p out raw
+          echo $$ > out/pid
+          SHARD_INDEX=earliest-r
+          source scripts/leg_release.sh
+          stop() { echo "$1" >&2; exit 1; }
+          if [ ! -s out/earliest-r.db ]; then stop "the artifact has no earliest-r.db; nothing is published"; fi
+          release=$(with_retries 3 30 gh release view "$INTERNAL_TAG" --json assets)
+          on_release() { jq -e --arg n "$1" 'any(.assets[]; .name == $n)' <<<"$release" > /dev/null; }
+
+          image=""
+          names=$(gh api --paginate "repos/$GH_REPO/actions/runs/$MEASURED_BY/artifacts?per_page=100" --jq '.artifacts[].name')
+          if grep -qx earliest-r-image <<<"$names"; then
+            sha256=$(Rscript -e 'source("scripts/config.R"); cat(EARLIEST_R_IMAGE_SHA256)')
+            with_retries 3 30 gh run download "$MEASURED_BY" --name earliest-r-image --dir image
+            if [ "$(sha256sum < image/earliest-r-image.tar.zst | cut -d' ' -f1)" != "$sha256" ]; then
+              stop "these releases were measured in another image than the one of EARLIEST_R_IMAGE_SHA256 in scripts/config.R"
+            fi
+            # gh release view of the gh that Ubuntu 24.04 has gives no digests.
+            there=$(with_retries 3 30 gh api "repos/$GH_REPO/releases/tags/$INTERNAL_TAG" \
+              --jq '.assets[] | select(.name == "earliest-r-image.tar.zst" and .state == "uploaded") | .digest')
+            if [ -z "$there" ]; then image=new; elif [ "$there" != "sha256:$sha256" ]; then
+              stop "$INTERNAL_TAG has another image; remove that one first"
+            fi
+          fi
+
+          PRIOR_ROWS=$(fetch_shard_db "$release")
+          if [ "$PRIOR_ROWS" -gt 0 ]; then cp -f out/cran-coverage.db out/as-released; elif on_release "$SHARD_ASSET"; then
+            stop "could not read the $SHARD_ASSET that $INTERNAL_TAG has; nothing is published"
+          fi
+          releases=$(Rscript -e '
+            for (s in c("config.R", "export.R", "earliest_r.R")) source(file.path("scripts", s))
+            writeLines(earliest_r_merge("out/earliest-r.db", "out/cran-coverage.db"))')
+          for r in $releases; do mv "out/earliest-r-raw-$r.tar.gz" raw/; done
+          if [ "$PRIOR_ROWS" -eq 0 ]; then
+            others=$(jq -r '.assets[].name | select(test("^earliest-r-raw-.*[.]tar[.]gz$"))' <<<"$release" | { grep -vxF "$(ls raw)" || true; } | xargs)
+            if [ -n "$others" ]; then
+              stop "$INTERNAL_TAG lacks $SHARD_ASSET, but has results of other releases: $others. Put the shard back first, from the artifacts of the run that lost it, or publish a run with all releases."
+            fi
+          fi
+          Rscript scripts/compare_earliest_r.R out/cran-coverage.db > out/earliest-r-summary.md
+
+          if [ -n "$image" ]; then
+            for f in earliest-r-image-packages.txt earliest-r-image.tar.zst; do
+              with_retries 3 30 gh release upload "$INTERNAL_TAG" "image/$f" --clobber
+            done
+          fi
+          drop_uploaded raw/*.tar.gz
+          if ! upload_bundles raw; then stop "could not put the releases' results on $INTERNAL_TAG; the shard is as it was"; fi
+          if cmp -s out/cran-coverage.db out/as-released; then
+            echo "$SHARD_ASSET has these rows already; it is not sent again"
+          else
+            touch out/uploading
+            publish_db now
+            if [ "$db_failed" -ne 0 ]; then stop "could not put $SHARD_ASSET on $INTERNAL_TAG"; fi
+            rm out/uploading
+            if [ ! -e "out/$SHARD_ASSET" ]; then stop "$SHARD_ASSET was not sent, for the reason above"; fi
+          fi
+          with_retries 3 30 gh release upload "$INTERNAL_TAG" out/earliest-r-summary.md --clobber
+          cat out/earliest-r-summary.md >> "$GITHUB_STEP_SUMMARY"
+      # As in compiled-by-examples.yml: a cancel or the time limit ends the step, but not its script, which goes on
+      # inside the container and would delete a file after these steps looked. So it is ended here, with its gh.
+      - name: End what still writes
+        if: failure() || cancelled()
+        run: |
+          set -euo pipefail
+          if [ ! -s out/pid ]; then exit 0; fi
+          ended=()
+          # Each is stopped before its children are looked up, so that it can't start another meanwhile.
+          end() {
+            local child
+            if ! kill -STOP "$1" 2>/dev/null; then return 0; fi
+            for child in $(pgrep -P "$1"); do end "$child"; done
+            kill -KILL "$1" 2>/dev/null || true
+            ended+=("$1")
+          }
+          end "$(cat out/pid)"
+          for pid in ${ended[@]+"${ended[@]}"}; do
+            for ((n = 0; n < 60; n++)); do
+              state=$(ps -o stat= -p "$pid" || true)
+              # Z: it has ended, and nothing in the container takes it off the list.
+              case "$state" in "" | Z*) continue 2 ;; esac
+              sleep 1
+            done
+            echo "::error::process $pid still runs and may delete another file"
+            exit 1
+          done
+          echo "ended: ${ended[*]:-nothing, the script was no longer running}"
+      - name: Keep the shard
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@v7
+        with:
+          name: earliest-r-shard-unsent-attempt-${{ github.run_attempt }}
+          path: out/cran-coverage-shard-earliest-r.db
+          if-no-files-found: ignore
+          retention-days: 90
+      - name: Say what is missing
+        if: failure() || cancelled()
+        run: |
+          set -euo pipefail
+          say() { printf '%s\n' "$@" | tee -a "$GITHUB_STEP_SUMMARY"; }
+          shard=cran-coverage-shard-earliest-r.db
+          if [ -e out/uploading ]; then
+            echo "::error::$shard may be missing from $INTERNAL_TAG; put the copy in this run's artifacts back before the next run"
+            say "$shard may be missing from $INTERNAL_TAG: gh deletes the old file before it uploads the new one, and that upload failed or was cut off. The copy in this run's artifacts has all its releases, with this run's. To put it back:" "" \
+              "    gh run download $GITHUB_RUN_ID -n earliest-r-shard-unsent-attempt-$GITHUB_RUN_ATTEMPT -D unsent" \
+              "    gh release upload $INTERNAL_TAG unsent/$shard --clobber" ""
+          else
+            say "This run did not lose $shard. Another file of these releases can be missing from $INTERNAL_TAG. When the fault is mended, this sends what it lacks:" "" \
+              "    gh workflow run earliest-r.yml -f from_run=$MEASURED_BY -f publish=true" ""
+          fi
