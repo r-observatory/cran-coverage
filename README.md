@@ -90,6 +90,12 @@ The keys are what a row stands for; the three `coverage_` tables declare none.
   package and its current version.
 - Rows with `catalogue` set to `r` are R's own packages, once per release of R. Leave
   them out when you count CRAN.
+- Six columns are for R's own packages only, and NULL for CRAN's.
+  `compiled_examples_covered` and `compiled_examples_pct` say how much of the compiled
+  code R's examples ran, `compiled_either_covered` and `compiled_either_pct` how much
+  the examples or the tests ran. All are out of `compiled_lines_total`, as
+  `compiled_lines_covered` is, which stays what R's tests ran. `example_pages` and
+  `example_pages_ok` are for releases before 3.0.0, and no row has them yet.
 
 ## Updates
 
