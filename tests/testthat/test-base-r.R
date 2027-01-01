@@ -92,6 +92,13 @@ test_that("a line of compiled code that the examples and the tests ran counts on
   expect_equal(b$compiled_either_pct, 100)
 })
 
+test_that("a line is matched by its file's folder too, as two files of a package can have the same name", {
+  s <- compiled_row(list("src/main/util.c" = list(examples = c(1, 0), tests = c(0, 0)),
+                         "src/nmath/util.c" = list(examples = c(0, 0), tests = c(0, 1))), "base")
+  expect_identical(c(s$compiled_lines_total, s$compiled_lines_covered, s$compiled_examples_covered, s$compiled_either_covered),
+                   c(4L, 1L, 1L, 2L))
+})
+
 test_that("the shares of compiled code are all of the lines the tests' coverage counts, and the log says where the two differ", {
   # Line 3 is counted by the examples' coverage alone, and lines 2 and 3 of the other file by the tests' alone.
   files <- list("src/library/stats/src/a.c" = list(examples = c(1, 0, 1), tests = c(0, 0)),
