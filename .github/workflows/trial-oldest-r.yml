@@ -26,7 +26,7 @@ jobs:
           # - { r: 2.15.3, on: wheezy }
           # - { r: 2.12.2, on: squeeze }
           # - { r: 2.9.2, on: lenny }
-          - { r: 2.9.2, on: lenny_i386 }
+          # - { r: 2.9.2, on: lenny_i386 }
           # - { r: 2.7.2, on: lenny }
           # - { r: 2.5.1, on: lenny }
           # - { r: 2.2.1, on: lenny }

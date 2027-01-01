@@ -67,6 +67,11 @@ packages)
   for n in gcc g++ gfortran; do printf '#!/bin/bash\nexec /usr/bin/%s "$@" %s\n' $n "$flags" > /usr/local/bin/$n; chmod +x /usr/local/bin/$n; done
   ln -sf gcc /usr/local/bin/cc; ln -sf g++ /usr/local/bin/c++
   if [ "$N" -lt 20000 ]; then for n in f77 g77; do ln -sf gfortran /usr/local/bin/$n; done; fi
+  # R before 1.2.0 asks perl -v for its version and knows only the text of Perl up to 5.005.
+  if [ "$N" -lt 10200 ]; then
+    printf '#!/bin/bash\nif [ "$*" = -v ]; then echo; echo "This is perl, version 5.005_03 built for i386-linux"; echo; exit; fi\nexec /usr/bin/perl "$@"\n' > /usr/local/bin/perl
+    chmod +x /usr/local/bin/perl
+  fi
   say SYSTEM "$(gcc --version | head -1), $(gcov --version | head -1), $(uname -m), $(getconf LONG_BIT) bit, glibc $(getconf GNU_LIBC_VERSION)"
   ;;
 
@@ -89,6 +94,7 @@ build)
   say NOTE "configure$opt"
   timed configure 900 $O/configure.log ./configure $opt || { tail -n 30 $O/configure.log; say STOP "configure: $(grep -a -i 'error' $O/configure.log | tail -1)"; exit 1; }
   grep -a -i 'R is now configured' -A 22 $O/configure.log
+  if [ "$N" -lt 10200 ]; then grep -n -B3 -A3 'perl version is at least' configure; grep -a perl $O/configure.log; fi
   if ! timed make 3000 $O/make.log make $jobs; then
     if [ -n "$jobs" ]; then timed "make again" 1800 $O/make.log make; fi
   fi
@@ -98,6 +104,9 @@ build)
   tail -n 24 $O/start.log
   if [ $code -ne 0 ]; then
     grep -a -nE 'error:|undefined reference|\*\*\*|Error' $O/make.log | head -20; tail -n 20 $O/make.log $O/start.log
+    grep -n -A25 'size of int' config.log | head -60
+    grep -n -B6 -A3 'Rgzconn;\|struct gzconn {' -r src/include src/main --include='*.[ch]' | head -60
+    grep -n 'ZLIB\|BZLIB' src/include/config.h
     say STOP "make: $(grep -a -E 'error:|undefined reference|\*\*\*' $O/make.log | head -1)"; exit 1
   fi
   say BUILT yes
@@ -134,6 +143,12 @@ examples)
     done
     count E2
   else
+    if grep -qs '^test-Examples:' $B/Makefile; then
+      mkdir -p $B/etc/Examples-test
+      cd $B && timed "examples in one go" 1200 $log make -k test-Examples
+      tail -n 12 $log $B/etc/Examples-test/All-Ex.out
+      count E; forget
+    fi
     all=$(ls $B/etc/Examples-test/All-Ex.R $B/tests/Examples/All-Ex.R 2> /dev/null | head -1)
     say NOTE "no goal test-Examples; pages of ${all:-nothing}"
     if [ -n "$all" ]; then
@@ -141,7 +156,7 @@ examples)
       start=$SECONDS; ok=0; bad=
       for f in p*.R; do $B/bin/R $quiet < $f > ${f%.R}.out 2>&1; code=$?; if [ $code = 0 ]; then ok=$((ok + 1)); else bad="$bad ${f%.R}:$code"; fi; done
       say TIME "examples|$((SECONDS - start)) s|$ok of $(ls p*.R | wc -l) pages ended well; not:$bad"
-      count E; count E2
+      count E2
     fi
   fi
   forget
