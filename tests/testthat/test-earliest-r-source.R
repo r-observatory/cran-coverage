@@ -45,13 +45,12 @@ test_that("a release whose source isn't as expected stops, and no file is change
     for (f in names(files)) expect_identical(readLines(file.path(root, f)), readLines(textConnection(files[[f]])), info = f)
   }
   refused("0.49", files[1:2], "R 0.49's source has no src/unix/PostScript.c")
-  refused("0.49", c(files[2:3], list("src/unix/system.c" = fpu[-2])), "'__setfpucw(_FPU_IEEE);' 0 times, not 1")
-  # From 0.50 on R takes the line itself.
-  refused("0.60", files, "src/unix/PostScript.c has 'if(nchar < 0) return 0;' 1 times, not 0")
+  refused("0.49", c(files[2:3], list("src/unix/system.c" = fpu[-2])), "'__setfpucw(_FPU_IEEE);' 0 times, not once")
+  refused("0.49", c(files[1:2], list("src/unix/PostScript.c" = rep(metrics, 2))), "'if(nchar < 0) return 0;' 2 times, not once")
 })
 
 test_that("the file that lists the help pages is read by the Perl of 2007 on as by the one before", {
-  root <- source_of(list("src/unix/sys-unix.c" = fpu, "share/perl/R/Rdtools.pm" = keyword))
+  root <- source_of(list("share/perl/R/Rdtools.pm" = keyword))
   got <- perl("earliest_r_source.pl", "1.4.1", root)
   expect_identical(got$status, 0L, info = got$log)
   changed <- lines_of(root, "share/perl/R/Rdtools.pm")
@@ -60,10 +59,36 @@ test_that("the file that lists the help pages is read by the Perl of 2007 on as 
   expect_identical(system2("perl", ask, stdout = TRUE), "1")
 })
 
-test_that("from R 2.0.0 on nothing is changed", {
-  root <- source_of(list("src/unix/sys-unix.c" = "int x;"))
-  got <- perl("earliest_r_source.pl", "2.0.0", root)
-  expect_identical(got, list(status = 0L, log = character()))
+test_that("a change is made in the releases that need it, and in no other", {
+  # Each release's whole list, from a look at all 89 sources: where the text is, and whether it is compiled.
+  changed <- function(release, files) {
+    root <- source_of(files)
+    got <- perl("earliest_r_source.pl", release, root)
+    expect_identical(got$status, 0L, info = paste(release, got$log))
+    sub("\t.*$", "", got$log)
+  }
+  names_and_strings <- c(pasted, "#define SHLIB_EXT \".\" ## SHLIBEXT")
+  expect_identical(changed("0.64", list("src/include/Platform.h.in" = names_and_strings)), "src/include/Platform.h.in")
+  expect_identical(changed("0.90.1", list("src/include/Rconfig.h.in" = names_and_strings)), "src/include/Rconfig.h.in")
+  expect_identical(changed("1.1.1", list("src/include/config.h.in" = names_and_strings)), "src/include/config.h.in")
+  expect_identical(changed("1.2", list("src/include/Defn.h" = pasted)), "src/include/Defn.h")
+  expect_identical(changed("0.50-a1", list("src/unix/system.c" = fpu, "src/include/Platform.h.in" = pasted,
+                                           "src/main/gram.c" = "extern char *malloc(), *realloc();")),
+                   c("src/include/Platform.h.in", "src/main/gram.c", "src/unix/system.c"))
+  # Of these two R 1.2.1 and 0.50-a4 have none, and from R 0.63.3 on configure leaves the call of __setfpucw() out.
+  expect_identical(changed("1.2.1", list("src/include/Defn.h" = pasted, "src/unix/sys-unix.c" = fpu)), character())
+  expect_identical(changed("0.50-a4", list("src/unix/system.c" = fpu, "src/include/Platform.h.in" = pasted)),
+                   c("src/include/Platform.h.in", "src/unix/system.c"))
+  expect_identical(changed("1.7.1", list("src/include/Rconnections.h" = "#ifdef _ZLIB_H")), "src/include/Rconnections.h")
+  for (release in c("1.3.1", "2.0.0", "2.15.3", "3.0.0")) expect_identical(changed(release, list("src/unix/sys-unix.c" = fpu)), character())
+})
+
+test_that("a string that goes on over the end of a line ends each line for the compiler", {
+  file <- "src/graphics/graphics.c"
+  root <- source_of(c(stats::setNames(list(c("\tprintf(\"ndiv= %d <=0;\\t\\t(ns,nu)=(%d,%d);", "\t dx=%g\\n\",")), file),
+                      list("src/unix/system.c" = fpu, "src/include/Platform.h.in" = pasted)))
+  expect_identical(perl("earliest_r_source.pl", "0.61.2", root)$status, 0L)
+  expect_identical(lines_of(root, file), c("\tprintf(\"ndiv= %d <=0;\\t\\t(ns,nu)=(%d,%d);\\n\\", "\t dx=%g\\n\","))
 })
 
 #' The files earliest_r_pages.pl makes of a package's examples in `lines`, as one list of lines per page.

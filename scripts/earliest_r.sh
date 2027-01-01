@@ -109,7 +109,9 @@ build() {
   if before 1.2.0; then
     printf '#!/bin/bash\nif [ "$*" = -v ]; then echo; echo "This is perl, version 5.005_03 built for i386-linux"; echo; exit; fi\nexec /usr/bin/perl "$@"\n' > /usr/local/bin/perl
     chmod +x /usr/local/bin/perl
-    opt='--without-readline'; export PATH=$PATH:.
+    export PATH=$PATH:.
+    # Their way to call readline isn't that of readline 5, and those up to 0.63 or so take it without being asked.
+    opt='--without-readline'; dpkg --purge libreadline5-dev > /dev/null || stop "could not take readline away"
   fi
   # From 1.6.0 on R's recommended packages are in the same archive. R's own examples use MASS and others.
   if before 1.6.0; then opt="$opt --without-recommended-packages"; fi
