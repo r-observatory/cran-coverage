@@ -110,7 +110,10 @@ build() {
     printf '#!/bin/bash\nif [ "$*" = -v ]; then echo; echo "This is perl, version 5.005_03 built for i386-linux"; echo; exit; fi\nexec /usr/bin/perl "$@"\n' > /usr/local/bin/perl
     chmod +x /usr/local/bin/perl
     export PATH=$PATH:.
-    # Their way to call readline isn't that of readline 5, and those up to 0.63 or so take it without being asked.
+  fi
+  # Up to 1.2.0 it declares a function of readline in another way than readline 5, and up to 0.63 or so it takes
+  # readline without being asked.
+  if before 1.2.1; then
     opt='--without-readline'; dpkg --purge libreadline5-dev > /dev/null || stop "could not take readline away"
   fi
   # From 1.6.0 on R's recommended packages are in the same archive. R's own examples use MASS and others.
@@ -203,8 +206,9 @@ tests() {
     fi
   done
   # Old releases leave the output of a test that failed under its usual name.
-  for f in $(LC_ALL=C grep -a -o '\*\*\* \[[A-Za-z0-9_.-]*[.]Rout\]' $log | sed 's/.*\[//; s/\]//' | sort -u) $(ls ./*.Rout.fail 2> /dev/null); do
-    f=${f#./}; f=${f%.fail}; r=$f; if [ -e $f.fail ]; then r=$f.fail; fi
+  for f in $( (LC_ALL=C grep -a -o '\*\*\* \[[A-Za-z0-9_.-]*[.]Rout\]' $log | sed 's/.*\[//; s/\]//'
+               ls | sed -n 's/[.]Rout[.]fail$/.Rout/p') | sort -u); do
+    r=$f; if [ -e $f.fail ]; then r=$f.fail; fi
     fact failed "tests/${f%.Rout}" "$(why $r 2> /dev/null)"
     cp $r "$O/failed/$f.fail" 2> /dev/null
   done

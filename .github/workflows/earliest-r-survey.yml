@@ -1,0 +1,44 @@
+name: Trial only, where the texts to change are
+on:
+  push:
+    branches: [measure-the-earliest-r]
+permissions:
+  contents: read
+jobs:
+  survey:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Each text in each release
+        shell: bash
+        run: |
+          set -uo pipefail
+          releases=$(sed -n '/^EARLIEST_R_RELEASES/,/)$/p' scripts/config.R | grep -oE '"[^"]+"' | tr -d '"')
+          one() {
+            v=$1
+            case $v in 0.49|0.50-a*|*.*.*) f=$v ;; *) f=$v.0 ;; esac
+            case $v in 0.*|1.*) e=tgz ;; *) e=tar.gz ;; esac
+            mkdir -p "s/$v"
+            curl -fsSL --retry 3 "https://cloud.r-project.org/src/base/R-${v%%.*}/R-$f.$e" | tar -xz -C "s/$v" --strip-components=1 || echo "FAILED $v"
+            cd "s/$v" || exit
+            {
+              grep -rnE --include='*.f' '^&' src | grep -v '^[^:]*:[0-9]*:&     ' | cut -c1-130 | sed "s|^|$v\tampother\t|"
+              grep -rcE --include='*.f' '^&     ' src | grep -v ':0$' | sed "s|^|$v\tamp\t|"
+              grep -rcP --include='*.f' '\f' src | grep -v ':0$' | sed "s|^|$v\tformfeed\t|"
+              grep -rnP --include='*.f' '\f' src | cat -A | cut -c1-130 | sed "s|^|$v\tffline\t|"
+              find . -name f2c.h | sed "s|^|$v\tf2c\t|"
+              grep -rl 'f2c.h' src --include='*.c' | sed "s|^|$v\tusesf2c\t|"
+            } > "../$v.txt" 2>&1
+            cd .. && rm -rf "$v"
+          }
+          export -f one
+          for v in $releases; do echo "$v"; done | xargs -P 6 -I{} bash -c 'one {}'
+          for v in $releases; do cat "s/$v.txt"; done > survey.txt
+          wc survey.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: survey
+          path: survey.txt
