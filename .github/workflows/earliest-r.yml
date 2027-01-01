@@ -54,7 +54,7 @@ jobs:
       - name: Which releases?
         id: plan
         env:
-          ASKED: 0.49 0.50-a1 0.50-a4 0.60 0.61.3 0.62.4 0.63 0.64 0.65 0.90.1 0.99 1.0 1.2
+          ASKED: ''
           BUILD_IMAGE: 'true'
         run: |
           set -euo pipefail
@@ -201,18 +201,6 @@ jobs:
           compression-level: 0
           retention-days: 90
           if-no-files-found: error
-      - name: Trial only, where pages crash
-        if: always()
-        run: |
-          cat > work/crash.sh <<'EOS'
-          cd /w/src
-          for o in $(find . -name '*.o' | sort); do
-            c=${o%.o}.c; [ -f $c ] || continue
-            ( cd $(dirname $c); /usr/bin/gcc -fsyntax-only -Wimplicit-function-declaration -D_Xconst=const -DHAVE_CONFIG_H -I. -I../include -I../../include -I../../../include -I/w/src/src/include -I/w/src/include $(basename $c) 2>&1 | grep -a 'pointer from integer' | sed "s|^|CUT $(dirname $c)/|" )
-          done
-          EOS
-          sed -i 's/^          //' work/crash.sh
-          docker exec old bash /w/crash.sh || true
       # With what a run that stopped had counted by then.
       - name: Keep the logs and the output of what failed
         if: always()
