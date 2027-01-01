@@ -63,11 +63,12 @@ jobs:
         run: |
           set -euo pipefail
           name=${{ matrix.on }}; name=${name^^}; image=${!name}
-          personality=(); case $name in *I386) personality=(linux32) ;; esac
+          # Docker's filter refuses socketcall(), by which a 32-bit system of that time opens every socket.
+          personality=(); filter=(); case $name in *I386) personality=(linux32); filter=(--security-opt seccomp=unconfined) ;; esac
           docker pull -q "$image"
           gateway=$(docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}')
           python3 -I scripts/trial_debian_proxy.py "$gateway" 3142 > /dev/null 2>&1 &
-          docker run -d --name old -v "$PWD/work:/w" -e R_V -e IMG -e REC "$image" "${personality[@]}" sleep 1000000
+          docker run -d --name old "${filter[@]}" -v "$PWD/work:/w" -e R_V -e IMG -e REC "$image" "${personality[@]}" sleep 1000000
           docker exec -e http_proxy="http://$gateway:3142" old "${personality[@]}" bash /w/trial_oldest_r.sh packages
           docker exec -d old Xvfb :99 -screen 0 1280x1024x24
           # From here on without the internet.
