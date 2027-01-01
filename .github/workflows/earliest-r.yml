@@ -5,6 +5,9 @@ name: Coverage of the earliest releases of R
 # of them share one shard on the internal release, which update.yml's merge folds
 # in after CRAN's. See "The earliest releases of R" in README.md.
 on:
+  # For trying it only: to be taken out again.
+  push:
+    branches: [measure-the-earliest-r]
   workflow_dispatch:
     inputs:
       releases:
@@ -51,8 +54,8 @@ jobs:
       - name: Which releases?
         id: plan
         env:
-          ASKED: ${{ inputs.releases }}
-          BUILD_IMAGE: ${{ inputs.build_image && 'true' || 'false' }}
+          ASKED: 0.49 0.50-a1 0.61.3 0.62.4 0.90.1 1.0 1.2.3 1.4.1 1.6.2 2.0.1 2.5.1 2.15.3 3.0.0
+          BUILD_IMAGE: 'true'
         run: |
           set -euo pipefail
           Rscript -e '
@@ -67,7 +70,6 @@ jobs:
 
   image:
     needs: plan
-    if: ${{ inputs.build_image }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -136,7 +138,6 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/download-artifact@v8
-        if: inputs.build_image
         with:
           name: earliest-r-image
           path: image
