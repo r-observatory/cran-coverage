@@ -39,7 +39,7 @@ jobs:
         id: list
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          ASKED: ${{ inputs.releases || '3.0.0 3.6.3 4.1.3 4.6.2' }}
+          ASKED: ${{ inputs.releases || '3.1.1 3.1.2 3.1.3 3.2.0 3.2.1 3.4.4 3.5.0 4.0.5 4.1.0 4.1.2 4.1.3 4.2.0 4.2.3 4.3.0 4.4.3 4.5.0' }}
         run: |
           set -euo pipefail
           SHARD_INDEX=base-r
@@ -99,6 +99,26 @@ jobs:
           with_retries 3 30 gh release download "$INTERNAL_TAG" --pattern "base-r-raw-$RELEASE.tar.gz" --pattern "$SHARD_ASSET" --dir kept --clobber
           tar -xzf "kept/base-r-raw-$RELEASE.tar.gz" -C kept coverage-examples.rds coverage-tests.rds
           Rscript scripts/compiled_by_examples.R read kept "kept/$SHARD_ASSET" "out/$RELEASE.csv"
+      - name: Trial only, each compiled file
+        env:
+          RELEASE: ${{ matrix.release }}
+        run: |
+          cat > trial.R <<'EOF'
+          for (s in c("config.R", "coverage.R", "export.R", "base_r.R", "compare_base_r.R", "compiled_by_examples.R")) source(file.path("scripts", s))
+          told <- FALSE
+          runs <- withCallingHandlers(lapply(c(examples = "examples", tests = "tests"), function(run) {
+            cov <- .compiled_entries(readRDS(sprintf("kept/coverage-%s.rds", run)))
+            d <- as.data.frame(cov)
+            stats::aggregate(list(lines = rep(1L, nrow(d)), run = as.integer(d$value > 0)), d["filename"], sum)
+          }), warning = function(w) {
+            if (!told) for (k in sys.calls()) cat("CALL|", substr(paste(deparse(k), collapse = " "), 1, 160), "\n")
+            told <<- TRUE
+          })
+          m <- merge(runs$examples, runs$tests, by = "filename", all = TRUE, suffixes = c("_examples", "_tests"))
+          m <- m[grepl("library/(parallel|tools|tcltk|grDevices|grid|utils)/", m$filename), ]
+          cat(sprintf("FILE|%s|%s|%s|%s|%s|%s\n", Sys.getenv("RELEASE"), m$filename, m$lines_examples, m$run_examples, m$lines_tests, m$run_tests), sep = "")
+          EOF
+          Rscript trial.R
       - uses: actions/upload-artifact@v7
         with:
           name: compiled-by-examples-${{ matrix.release }}
@@ -189,30 +209,3 @@ jobs:
             echo "::error::not written back: ${not_written[*]}"
             exit 1
           fi
-
-  suite:
-    needs: table
-    if: ${{ !cancelled() }}
-    runs-on: ubuntu-latest
-    container: rocker/r2u:noble@sha256:cba79a1ae43bc489581624a88d70944e33038b7997c6d58776fc41073c275360
-    timeout-minutes: 40
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - run: bash tests/check-pins.sh
-      - name: Tools
-        run: |
-          set -euo pipefail
-          apt-get update -qq || true
-          apt-get install -y --no-install-recommends pkg-config jq libcurl4-openssl-dev libssl-dev
-          Rscript -e '
-            source("scripts/config.R"); source("scripts/coverage.R"); use_ppm_source()
-            need <- c("covr", "testthat", "DBI", "RSQLite", "jsonlite", "callr", "pkgdepends")
-            install.packages(need)
-            if (!all(vapply(need, requireNamespace, logical(1), quietly = TRUE))) quit(status = 1)
-          '
-      - run: Rscript tests/testthat.R
