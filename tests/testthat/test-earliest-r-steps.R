@@ -25,8 +25,9 @@ container_step <- function(step, release, files, r) {
   list(status = c(attr(log, "status"), 0L)[1], log = as.character(log), facts = if (file.exists(facts)) readLines(facts),
        failed = list.files(file.path(root, "out", "failed")), out = list.files(file.path(root, "out")))
 }
-# An R that stops at stop(), crashes at crash(), and else gets to the end of a page.
-plain_r <- c('if [[ "$code" == *"stop()"* ]]; then echo "Error in f() : no"; echo "Execution halted"; exit 1; fi',
+# An R that writes what it reads, stops at stop(), crashes at crash(), and else gets to the end of a page.
+plain_r <- c('sed "s/^/> /" <<< "$code"',
+             'if [[ "$code" == *"stop()"* ]]; then echo "Error in f() : no"; echo "Execution halted"; exit 1; fi',
              'if [[ "$code" == *"crash()"* ]]; then kill -SEGV $$; fi',
              'if [[ "$code" == *page.end* ]]; then echo ended > page.end; fi')
 page <- function(name, ...) c(sprintf("###--- >>> `%s' <<<----- A page", name), ...)
@@ -48,10 +49,19 @@ test_that("a package whose examples stop has its help pages run one by one, and 
 test_that("R 0.49 halts at an error, as it says, and goes on: such a page did not end well", {
   files <- list("Makefile" = makefile("test-Examples:", "    bin/R < etc/Examples-test/All-Ex.R > etc/Examples-test/All-Ex.out"),
                 "etc/Examples-test/All-Ex.R" = c(page("a", "a()"), page("b", "stop()")))
-  goes_on <- c('if [[ "$code" == *"stop()"* ]]; then echo "Error: no" >&2; echo "Execution halted" >&2; fi', "echo ended > page.end")
+  goes_on <- c('sed "s/^/> /" <<< "$code"', 'if [[ "$code" == *"stop()"* ]]; then echo "Error: no" >&2; echo "Execution halted" >&2; fi', "echo ended > page.end")
   got <- container_step("examples", "0.49", files, goes_on)
   expect_match(got$facts[1], "^examples\tbase\tstopped")
   expect_identical(got$facts[2], "pages\tbase\t1 of 2")
+})
+
+test_that("a run that ends in the middle without an error is no whole run", {
+  # R 0.61 does this.
+  files <- list("Makefile" = makefile("test-Examples:", "    bin/R < etc/Examples-test/All-Ex.R > etc/Examples-test/All-Ex.Rout"),
+                "etc/Examples-test/All-Ex.R" = c(page("a", "a()"), page("b", "q()"), page("c", "c()")))
+  ends <- c('sed "/q()/q" <<< "$code"', 'if [[ "$code" == *page.end* && "$code" != *"q()"* ]]; then echo ended > page.end; fi')
+  expect_identical(container_step("examples", "0.61", files, ends)$facts,
+                   c("examples\tbase\tstopped: before its last help page", "pages\tbase\t2 of 3"))
 })
 
 test_that("R 0.62, whose archive has no folder tests, runs its examples with two files of 0.62.1, and has no tests", {

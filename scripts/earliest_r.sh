@@ -58,6 +58,8 @@ count() {
 }
 forget() { find $B -name '*.gcda' -print0 | xargs -0 rm -f; }
 why() { LC_ALL=C grep -a -m1 -A2 -E '^Error|Execution halted|[Ss]egfault|Alarm clock' "$1" | tr '\n\t' '  ' | cut -c1-260; }
+# The line that begins a help page in the files that R makes of its examples.
+page='^### \* [^<]|^##+--- >>>'
 # bypage <package> <package-Ex.R>: each help page's examples in an R of their own, so that a page that fails or crashes
 # costs only itself. A page ended well if R ended with code 0 after the page's last line. R 0.49 says that it halts at
 # an error, and goes on.
@@ -71,7 +73,7 @@ bypage() {
     all=$((all + 1)); rm -f page.end
     $B/bin/R $quiet < "$f" > page.Rout 2>&1; code=$?
     if [ $code -eq 0 ] && [ -e page.end ] && ! grep -a -q 'Execution halted' page.Rout; then ok=$((ok + 1)); else
-      echo "$1, exit $code: $(grep -m1 -E '^### \* [^<]|^##+--- >>>' "$f") $(why page.Rout)" | tee -a $O/pages-failed.log | cut -c1-300
+      echo "$1, exit $code: $(grep -m1 -E "$page" "$f") $(why page.Rout)" | tee -a $O/pages-failed.log | cut -c1-300
     fi
   done
   if [ $all -eq 0 ]; then stop "no help page with examples in $2"; fi
@@ -160,7 +162,7 @@ build() {
 }
 
 examples() {
-  local log=$O/examples.log s p r
+  local log=$O/examples.log s p r last reason
   if grep -qs '^test-Examples:' $B/tests/Makefile $B/tests/Makefile.common; then
     cd $B/tests && timed examples 2400 $log make -k test-Examples
     grep -a -vE '^(make|  *collecting|  *Extracting)' $log | tail -n 30
@@ -179,12 +181,16 @@ examples() {
     p=${s##*/}; p=${p%-Ex.R}; if [ "$p" = All ]; then p=base; fi
     # Old releases leave the output of a run that failed under its usual name, and only make's log tells.
     r=${s%.R}.Rout; if [ ! -e $r ] && [ -e ${s%.R}.out ]; then r=${s%.R}.out; fi
-    if [ -e $r ] && ! LC_ALL=C grep -a -q "\[[^]]*${r##*/}\] \(Error\|Alarm\|Segm\|Abort\)" $log &&
+    # R 0.61 can end in the middle with code 0. Its output then lacks the line that begins the last help page.
+    last=$(grep -E "$page" "$s" | tail -n 1)
+    if [ -e $r ] && LC_ALL=C grep -a -q -F -e "$last" $r &&
+      ! LC_ALL=C grep -a -q "\[[^]]*${r##*/}\] \(Error\|Alarm\|Segm\|Abort\)" $log &&
       ! { before 0.50 && grep -q 'Execution halted' $log; }; then
       fact examples "$p" ok; continue
     fi
     if [ -e $r.fail ]; then r=$r.fail; fi
-    fact examples "$p" "stopped: $(why $r 2> /dev/null)"
+    reason=$(why $r 2> /dev/null)
+    fact examples "$p" "stopped: ${reason:-before its last help page}"
     cp $r "$O/failed/$p-Ex.Rout.fail" 2> /dev/null
     bypage "$p" "$s"
   done
