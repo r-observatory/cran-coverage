@@ -43,6 +43,19 @@ count() {
 forget() { find $B -name '*.gcda' -print0 | xargs -0 rm -f; }
 # goon <folder> <file.R> <out>: the file once more, and R goes on after an error.
 goon() { ( cd "$1" && { echo 'options(error = expression(NULL))'; cat "$2"; } > /tmp/goon.R && $B/bin/R $quiet < /tmp/goon.R > "$3" 2>&1 ); }
+# bypage <file-Ex.R>: each help page's examples in an R of their own, after the file's common beginning, so that a page
+# that fails or crashes costs only itself. Prints how many there are and how many ended well.
+bypage() {
+  rm -rf /w/pages; mkdir -p /w/pages && cd /w/pages || return
+  awk '/^### \* |^##--- >>>/ {n++} {print > sprintf("p%04d.part", n)}' "$1"
+  local f all=0 ok=0
+  for f in p*.part; do
+    [ $f = p0000.part ] && [ -e p0001.part ] && continue
+    cat p0000.part $f 2> /dev/null > page.R; all=$((all + 1))
+    if $B/bin/R $quiet < page.R > page.Rout 2>&1; then ok=$((ok + 1)); else echo "$1 $f $?: $(grep -m1 '^### \*\|^##---' $f) $(why page.Rout)" >> $O/pages-failed.log; fi
+  done
+  echo "$ok of $all pages ended well"
+}
 why() { grep -a -n -m1 -A2 -E '^Error|Execution halted|[Ss]egfault|Alarm clock' "$1" | tr '\n' ' ' | cut -c1-260; }
 
 case $1 in
@@ -145,8 +158,8 @@ examples)
       if [ -e $r ] && ! grep -a -q "\[$p-Ex.Rout\] \(Error\|Alarm\|Segm\)" $log; then say EXAMPLES "$p|ok"; continue; fi
       if [ -e $r.fail ]; then r=$r.fail; fi
       say EXAMPLES "$p|stopped|$(why $r 2> /dev/null)|$(tail -n 3 $r 2> /dev/null | tr '\n' ' ' | cut -c1-200)"
-      start=$SECONDS; goon $B/tests/Examples $p-Ex.R $O/$p-Ex.goon.txt; code=$?
-      say EXAMPLES "$p|once more, going on after errors|exit $code, $((SECONDS - start)) s, $(grep -a -c '^Error' $O/$p-Ex.goon.txt) errors"
+      start=$SECONDS; got=$(bypage $B/tests/Examples/$p-Ex.R)
+      say EXAMPLES "$p|once more, page by page|$got, $((SECONDS - start)) s"
     done
     count E2
   else
@@ -159,10 +172,7 @@ examples)
     all=$(ls $B/etc/Examples-test/All-Ex.R $B/tests/Examples/All-Ex.R 2> /dev/null | head -1)
     say NOTE "no goal test-Examples; pages of ${all:-nothing}"
     if [ -n "$all" ]; then
-      mkdir -p /w/pages && cd /w/pages && awk '/^##--- >>>/ {n++} {print > sprintf("p%04d.R", n)}' "$all"
-      start=$SECONDS; ok=0; bad=
-      for f in p*.R; do $B/bin/R $quiet < $f > ${f%.R}.out 2>&1; code=$?; if [ $code = 0 ]; then ok=$((ok + 1)); else bad="$bad ${f%.R}:$code"; fi; done
-      say TIME "examples|$((SECONDS - start)) s|$ok of $(ls p*.R | wc -l) pages ended well; not:$bad"
+      start=$SECONDS; got=$(bypage "$all"); say TIME "examples page by page|$((SECONDS - start)) s|$got"
       count E2
     fi
   fi

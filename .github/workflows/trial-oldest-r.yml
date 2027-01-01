@@ -14,43 +14,29 @@ env:
   WHEEZY: debian/eol@sha256:8a2a5750c897aa53e14170dab97dfb565ae09cbedc99e56f510a674482808a84
 jobs:
   trial:
-    name: R ${{ matrix.r }} on ${{ matrix.on }}${{ matrix.rec && ' with the recommended packages' || '' }}
+    name: R ${{ matrix.r }} on ${{ matrix.on }}${{ matrix.rec && format(' rec {0}', matrix.rec) || '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 240
     strategy:
       fail-fast: false
       matrix:
+        # rec: R's recommended packages, built for the examples and tests that use them (build), or checked too (yes).
         include:
-          # - { r: 3.0.0, on: wheezy }
-          # - { r: 3.0.0, on: wheezy, rec: "yes" }
-          # - { r: 2.15.3, on: wheezy }
-          # - { r: 2.12.2, on: squeeze }
-          # - { r: 2.9.2, on: lenny }
-          # - { r: 2.9.2, on: lenny_i386 }
-          # - { r: 2.7.2, on: lenny }
-          # - { r: 2.5.1, on: lenny }
-          # - { r: 2.2.1, on: lenny }
-          # - { r: 1.9.1, on: lenny }
-          # - { r: 1.7.1, on: lenny_i386 }
-          # - { r: 1.7.1, on: lenny }
-          # - { r: 1.4.1, on: lenny_i386 }
-          # - { r: 1.4.1, on: lenny }
-          # - { r: 1.0.0, on: lenny_i386 }
-          # - { r: 1.2.3, on: lenny_i386 }
-          # - { r: 1.2.3, on: lenny }
-          # - { r: 0.90.1, on: lenny_i386 }
-          # - { r: 0.65.1, on: lenny_i386 }
-          # - { r: 0.62.4, on: lenny_i386 }
-          # - { r: "0.49", on: lenny_i386 }
-          - { r: 1.0.0, on: lenny }
-          - { r: 0.90.1, on: lenny }
-          - { r: 0.65.1, on: lenny }
-          - { r: 0.62.4, on: lenny }
-          - { r: 0.62.4, on: lenny_i386 }
-          - { r: "0.49", on: lenny }
+          - { r: 3.0.0, on: wheezy, rec: build }
+          - { r: 3.0.0, on: wheezy, rec: "yes" }
+          - { r: 3.0.0, on: lenny, rec: build }
+          - { r: 2.15.3, on: wheezy, rec: build }
+          - { r: 2.12.2, on: squeeze, rec: build }
+          - { r: 2.9.2, on: lenny, rec: build }
+          - { r: 2.9.2, on: lenny_i386, rec: build }
+          - { r: 2.7.2, on: lenny, rec: build }
+          - { r: 2.5.1, on: lenny, rec: build }
+          - { r: 2.2.1, on: lenny, rec: build }
+          - { r: 1.9.1, on: lenny, rec: build }
+          - { r: 1.7.1, on: lenny, rec: build }
     env:
       R_V: ${{ matrix.r }}
-      IMG: ${{ matrix.on }}${{ matrix.rec && '-rec' || '' }}
+      IMG: ${{ matrix.on }}${{ matrix.rec && format('-{0}', matrix.rec) || '' }}
       REC: ${{ matrix.rec || 'no' }}
     defaults:
       run:
@@ -105,7 +91,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: trial-${{ matrix.r }}-${{ matrix.on }}${{ matrix.rec && '-rec' || '' }}
+          name: trial-${{ matrix.r }}-${{ matrix.on }}${{ matrix.rec && format('-{0}', matrix.rec) || '' }}
           path: |
             work/out/*.log
             work/out/files.tsv
