@@ -113,7 +113,8 @@ earliest_r_facts <- function(dir) {
 }
 
 #' One row per package with compiled code, for coverage_summary, of the release measured in `dir`, and the lines, the
-#' facts and the steps they are made of. What only covr can count is empty.
+#' facts and the steps they are made of, and the packages whose compiled code R's build left out. What only covr can
+#' count is empty.
 earliest_r_rows <- function(dir, release) {
   lines <- earliest_r_lines(dir, release)
   facts <- earliest_r_facts(dir)
@@ -148,7 +149,9 @@ earliest_r_rows <- function(dir, release) {
       fail_reason = if (any(failed)) sprintf("R's %s failed for %s", paste(names(failed)[failed], collapse = " and "), p) else NA_character_,
       attempts = 1L, run_seconds = as.numeric(sum(steps$seconds)), stringsAsFactors = FALSE)
   })
-  list(summary = do.call(rbind, rows), lines = lines, facts = facts, steps = steps)
+  has_code <- grep("^src/library/[^/]+/src(-c)?/.*[.](c|cc|f)$", readLines(file.path(dir, "files.txt"), warn = FALSE), value = TRUE)
+  list(summary = do.call(rbind, rows), lines = lines, facts = facts, steps = steps,
+       not_built = setdiff(sub("^src/library/([^/]+)/.*$", "\\1", has_code), lines$package))
 }
 
 #' Why the measured `release` must not be published, as text, or nothing. `x` is from earliest_r_rows().
@@ -177,6 +180,7 @@ earliest_r_faults <- function(x, release) {
     if (!any(facts$kind == "examples")) "no examples were run",
     idle[nzchar(idle)],
     sprintf("none of the %s help pages of %s ended well", sub("0 of ", "", pages$value[none], fixed = TRUE), pages$name[none]),
+    if (length(x$not_built)) paste("its build left out the compiled code of", paste(x$not_built, collapse = ", ")),
     if (length(not_run)) paste("neither its examples nor its tests ran a line of", paste(not_run, collapse = ", ")),
     if (length(late)) paste("ended by its time limit:", paste(late, collapse = ", ")))
   if (length(faults)) sprintf("R %s: %s", release, unname(faults)) else character()

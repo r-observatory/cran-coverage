@@ -29,7 +29,7 @@ report <- function(source, ...) {
 sound <- function(envir = parent.frame(), ...) {
   lines <- function(run) c("@@OBJ src/main", report("arithmetic.c", stats::setNames(as.integer(1:40 <= run), 1:40)))
   runs <- utils::modifyList(list(start = lines(1), examples = lines(20), tests = lines(30)), list(...))
-  measured(runs, envir = envir)
+  measured(runs, files = "src/main/arithmetic.c", envir = envir)
 }
 
 #' A sound release's file earliest-r-raw-<release>.tar.gz. Its R says that it is `version`.

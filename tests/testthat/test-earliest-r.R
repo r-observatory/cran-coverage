@@ -240,6 +240,14 @@ test_that("a package that neither examples nor tests run is a fault, unless conf
   expect_true(all(nzchar(EARLIEST_R_NOT_RUN$why)))
 })
 
+test_that("a package whose C code was not built is a fault", {
+  # R 1.1 to 1.4.1 look for Tk's headers where Debian doesn't have them, and go on without tcltk.
+  dir <- sound()
+  cat("src/library/tcltk/src/tcltk.c\nsrc/library/tcltk/src/tcltk.h\nsrc/library/ts/R/ts.R\n", file = file.path(dir, "files.txt"), append = TRUE)
+  expect_match(faults_of(dir), "R 1.3.1: its build left out the compiled code of tcltk", fixed = TRUE)
+  expect_length(faults_of(dir), 1L)
+})
+
 rows_in <- function(path, what = "version, package, compiled_examples_pct") {
   con <- DBI::dbConnect(RSQLite::SQLite(), path)
   on.exit(DBI::dbDisconnect(con))

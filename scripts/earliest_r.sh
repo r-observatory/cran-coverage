@@ -128,6 +128,8 @@ build() {
   if before 1.2.3; then
     opt='--without-readline'; dpkg --purge libreadline5-dev > /dev/null || stop "could not take readline away"
   fi
+  # Up to 1.4.1 it looks for Tk's headers in a folder of Tk's own. Debian has them in Tcl's.
+  if before 1.5.0; then ln -s tcl8.4 /usr/include/tk8.4; fi
   # From 1.6.0 on R's recommended packages are in the same archive. R's own examples use MASS and others.
   if before 1.6.0; then opt="$opt --without-recommended-packages"; fi
   for n in tcl tk; do s=$(find /usr/lib -name ${n}Config.sh | head -1); opt="$opt --with-$n-config=$s"; done
