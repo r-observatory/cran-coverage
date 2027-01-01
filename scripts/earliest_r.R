@@ -37,7 +37,8 @@ earliest_r_jobs <- function(releases) {
 #'
 #' Two kinds of name lead elsewhere. A parser that bison wrote names its grammar by a folder of the one who ran bison:
 #' such a name is the shipped file with the longest end in common, of a folder and a file at least. And R 0.49 to 0.62
-#' copy some C code to another folder before they compile it: that is the one shipped file below src/ of that name.
+#' copy some C code to another folder before they compile it, from src/appl.c to src/appl: that is the shipped file of that
+#' name in a folder that begins like the object's, or else the only one of that name below src/.
 earliest_r_source_file <- function(folder, named, shipped) {
   if (!length(named)) return(character())
   asked <- paste(folder, named)
@@ -51,6 +52,7 @@ earliest_r_source_file <- function(folder, named, shipped) {
     found <- ends[ends %in% shipped]
     if (!length(found)) {
       found <- shipped[startsWith(shipped, "src/") & basename(shipped) == parts[length(parts)]]
+      if (length(found) > 1L) found <- found[startsWith(found, folder[i])]
       if (length(found) != 1L || !startsWith(ends[1], "src/")) return(NA_character_)
     }
     if (startsWith(found[1], "tests/")) NA_character_ else found[1]

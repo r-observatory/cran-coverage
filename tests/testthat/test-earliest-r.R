@@ -54,23 +54,60 @@ test_that("from R 2.0.0 on the tests are R's own and the checks of its recommend
   expect_identical(earliest_r_rows(measured(runs), "1.9.1")$summary$compiled_lines_covered, 1L)
 })
 
-test_that("a file compiled into two objects counts once, and a line that one of them ran is run", {
-  dir <- measured(list(start = character(), examples = c(
-    "@@OBJ src/nmath", report("fround.c", "20" = 0, "21" = 0, "22" = 0), "@@OBJ src/main", report("../nmath/fround.c", "20" = 3, "21" = 0)),
-    tests = character()))
-  row <- earliest_r_rows(dir, "1.3.1")$summary
-  expect_identical(c(row$compiled_lines_total, row$compiled_examples_covered), c(3L, 1L))
+# The next four have gcov's own text, from measuring the release that each names.
+
+test_that("a grammar's lines are counted under the grammar, by whatever folder bison wrote into the parser", {
+  # R 1.0
+  dir <- measured(list(start = character(), tests = character(), examples = c(
+    "@@OBJ src/main", "        -:    0:Source:../../../R/src/main/gram.y",
+    "     4164:  159:", "   494476:  160:", "   560323:  161:", "     4926:  162:", "      889:  163:")))
+  lines <- earliest_r_lines(dir, "1.3.1")
+  expect_identical(unique(lines$file), "src/main/gram.y")
+  expect_identical(lines$line, 159:163)
+  expect_true(all(lines$examples))
+})
+
+test_that("a file compiled into two objects counts each of its lines once, and those that only one object has too", {
+  # R 2.15.3
+  files <- "src/library/grDevices/src/cairo/cairoFns.c"
+  grDevices <- c("@@OBJ src/library/grDevices/src/cairo", "        -:    0:Source:cairoFns.c",
+                 "    #####:  395:", "    #####:  397:", "    #####:  398:")
+  x11 <- c("@@OBJ src/modules/X11", "        -:    0:Source:../../../src/library/grDevices/src/cairo/cairoFns.c",
+           "    #####:  395:", "    #####:  397:", "    #####:  398:", "    #####:  402:", "    #####:  404:")
+  row <- earliest_r_rows(measured(list(start = character(), examples = c(grDevices, x11), tests = character()), files = files), "1.3.1")$summary
+  expect_identical(row$package, "grDevices")
+  expect_identical(c(row$compiled_lines_total, row$compiled_examples_covered), c(5L, 0L))
+  # Had the module run one of them, it would be run.
+  x11 <- sub("#####:  397", "    3:  397", x11, fixed = TRUE)
+  row <- earliest_r_rows(measured(list(start = character(), examples = c(grDevices, x11), tests = character()), files = files), "1.3.1")$summary
+  expect_identical(c(row$compiled_lines_total, row$compiled_examples_covered), c(5L, 1L))
 })
 
 test_that("a file whose object was never loaded counts with all its lines", {
-  dir <- measured(list(start = character(),
-                       examples = c("@@OBJ src/main", report("arithmetic.c", "1" = 1), "@@OBJ src/library/mva/src", report("dblcen.c", "5" = 0, "6" = 0)),
-                       tests = c("@@OBJ src/library/mva/src", report("dblcen.c", "5" = 0, "6" = 4))))
-  rows <- earliest_r_rows(dir, "1.3.1")$summary
-  expect_identical(rows$package, c("base", "mva"))
-  expect_identical(rows$compiled_lines_total, 1:2)
-  expect_identical(rows$compiled_examples_covered, 1:0)
+  # R 0.60, where no example loads mva
+  dir <- measured(list(start = character(), examples = c(
+    "@@OBJ src/library/eda/src-c", "        -:    0:Source:line.c", "       14:    4:", "       14:    5:", "       14:    9:",
+    "@@OBJ src/library/mva/src-c", "        -:    0:Source:dblcen.c", "    #####:    6:", "    #####:   10:")),
+    facts = c("system\tgcov\tgcov 4.3.2", "system\tlocale\tC", "examples\tbase\tok", "tests\tall\tnone"),
+    files = c("src/library/eda/src/line.c", "src/library/eda/src-c/line.c", "src/library/mva/src/dblcen.c", "src/library/mva/src-c/dblcen.c"))
+  rows <- earliest_r_rows(dir, "0.60")$summary
+  expect_identical(rows$package, c("eda", "mva"))
+  expect_identical(rows$compiled_lines_total, 3:2)
   expect_identical(rows$compiled_examples_pct, c(100, 0))
+})
+
+test_that("Fortran that R has as C too is counted as the C that is compiled, and only there", {
+  # R 0.50-a4 copies src/appl.c into src/appl, and has another fmin.c in src/math.
+  dir <- measured(list(start = character(), examples = c(
+    "@@OBJ src/appl", "        -:    0:Source:fmin.c", "        1:   44:", "        1:   54:", "        1:   59:",
+    "@@OBJ src/appl", "        -:    0:Source:blas.c", "    #####:   35:", "    #####:   42:",
+    "@@OBJ src/math", "        -:    0:Source:fmin.c", "     4185:   23:", "     4185:   24:")),
+    facts = c("system\tgcov\tgcov 4.3.2", "system\tlocale\tC", "examples\tbase\tok", "tests\tall\tnone"),
+    files = c("src/appl.c/blas.c", "src/appl.f/blas.f", "src/appl.c/fmin.c", "src/appl.f/fmin.f", "src/math/fmin.c"))
+  lines <- earliest_r_lines(dir, "0.50-a4")
+  expect_identical(unique(lines$file), c("src/appl.c/fmin.c", "src/appl.c/blas.c", "src/math/fmin.c"))
+  expect_identical(unique(lines$package), "base")
+  expect_identical(c(nrow(lines), sum(lines$examples)), c(7L, 5L))
 })
 
 test_that("a file is R's own when its source archive has it, by whatever name gcov gives it", {
@@ -219,6 +256,23 @@ test_that("a run's rows go into the group's shard, each release's in place of al
   first <- withr::local_tempfile(fileext = ".db")
   earliest_r_merge(earliest_r_run_db("1.3"), first)
   expect_identical(rows_in(first)$version, "1.3")
+})
+
+test_that("the merge takes the shard as it is, beside CRAN's packages and R's later releases", {
+  # No row here names a covr, as those of covr 3 whose compiled code was not counted, and a package can have no lines run.
+  shard <- earliest_r_run_db(c("0.62.4", "1.3.1"), function(d) {
+    transform(d, covr_status = "test_error", compiled_examples_covered = 0L, compiled_lines_covered = 0L)
+  })
+  public <- withr::local_tempfile(fileext = ".db")
+  con <- open_db(public)
+  upsert_coverage(con, data.frame(package = c("base", "ts"), version = c("4.6.2", "1.3.1"), line_pct = 80, catalogue = c("r", NA)), NULL, NULL)
+  DBI::dbDisconnect(con)
+  expect_identical(merge_shards(shard, public), 4L)
+  columns <- paste(c("version", "package", setdiff(names(earliest_r_rows(sound(), "1.3.1")$summary), c("version", "package"))), collapse = ", ")
+  merged <- rows_in(public, columns)
+  # In the order of the versions: R 0.62.4, R 1.3.1, CRAN's ts 1.3.1 and R 4.6.2.
+  expect_equal(merged[1:2, ], rows_in(shard, columns))
+  expect_identical(merged$line_pct, c(NA, NA, 80, 80))
 })
 
 test_that("rows of R 3.0.0 or later, and of a release that isn't one of the 89, never reach the shard", {
