@@ -18,7 +18,9 @@ source_of <- function(files, envir = parent.frame()) {
 lines_of <- function(root, file) readLines(file.path(root, file))
 
 fpu <- c("#ifdef linux", "\t__setfpucw(_FPU_IEEE);", "#endif", "\t__setfpucw(_FPU_DEFAULT);", "/* Andr\xe9 */")
+dll <- c("typedef int (*DL_FUNC)();", "    retval = (SEXP)fun(args);")
 pasted <- "#define F77_QSYMBOL(x)\t#x ## \"_\""
+names_and_strings <- c(pasted, "#define SHLIB_EXT \".\" ## SHLIBEXT")
 metrics <- c("\tsscanf(p, \"%d\", &nchar);", "\tif(nchar < 0) return 0;", "\tp = SkipToNextKey(p);")
 keyword <- "    $maybe_is_data_set_doc = 1 if($text =~ \"\\\\keyword\\{datasets\\}\");"
 
@@ -67,11 +69,12 @@ test_that("a change is made in the releases that need it, and in no other", {
     expect_identical(got$status, 0L, info = paste(release, got$log))
     sub("\t.*$", "", got$log)
   }
-  names_and_strings <- c(pasted, "#define SHLIB_EXT \".\" ## SHLIBEXT")
-  expect_identical(changed("0.64.1", list("src/include/Platform.h.in" = names_and_strings)), "src/include/Platform.h.in")
-  expect_identical(changed("0.90.1", list("src/include/Rconfig.h.in" = names_and_strings)), "src/include/Rconfig.h.in")
+  expect_identical(changed("0.64.1", list("src/include/Platform.h.in" = names_and_strings, "src/main/dotcode.c" = dll)),
+                   c("src/include/Platform.h.in", "src/main/dotcode.c"))
+  expect_identical(changed("0.90.1", list("src/include/Rconfig.h.in" = names_and_strings, "src/main/dotcode.c" = dll)),
+                   c("src/include/Rconfig.h.in", "src/main/dotcode.c"))
   expect_identical(changed("1.1.1", list("src/include/config.h.in" = names_and_strings)), "src/include/config.h.in")
-  expect_identical(changed("1.2", list("src/include/Defn.h" = pasted)), "src/include/Defn.h")
+  expect_identical(changed("1.2", list("src/include/Defn.h" = c(pasted, "\".\" ## SHLIB_EXT"))), "src/include/Defn.h")
   expect_identical(changed("0.50-a1", list("src/unix/system.c" = fpu, "src/include/Platform.h.in" = pasted,
                                            "src/main/gram.c" = "extern char *malloc(), *realloc();")),
                    c("src/include/Platform.h.in", "src/main/gram.c", "src/unix/system.c"))
@@ -96,7 +99,8 @@ test_that("Fortran that only g77 takes is laid out as gfortran wants it, each li
   more <- c(qsbart = 7, sbart = 12, sgram = 11, sinerp = 3, sslvrg = 9, stxwx = 1)
   file <- sprintf("src/library/modreg/src/%s.f", names(more))
   text <- lapply(more, function(n) c("      call a(b,", rep("&     c,", n), "&     d)", "      a = b & c")[-2])
-  old <- list("src/unix/system.c" = fpu, "src/include/Platform.h.in" = pasted)
+  old <- list("src/unix/system.c" = fpu, "src/include/Platform.h.in" = pasted, "src/library/modreg/src/ksmooth.c" = rep("long", 2),
+              "src/library/modreg/src/loessc.c" = rep("long", 19))
   root <- source_of(c(stats::setNames(text, file), old))
   got <- perl("earliest_r_source.pl", "0.63", root)
   expect_identical(got$status, 0L, info = got$log)
@@ -105,9 +109,33 @@ test_that("Fortran that only g77 takes is laid out as gfortran wants it, each li
   root <- source_of(c(stats::setNames(text, file), old))
   expect_match(perl("earliest_r_source.pl", "0.63", root)$log, "qsbart.f has .* 6 times, not 7", all = FALSE)
 
-  root <- source_of(list("src/include/Platform.h.in" = c(pasted, "\".\" ## SHLIBEXT"), "src/library/modreg/src/bvalue.f" = c("      end", "\f", "      b = 1")))
+  root <- source_of(list("src/include/Platform.h.in" = c(pasted, "\".\" ## SHLIBEXT"), "src/main/dotcode.c" = dll, "src/library/modreg/src/bvalue.f" = c("      end", "\f", "      b = 1")))
   expect_identical(perl("earliest_r_source.pl", "0.64", root)$status, 0L)
   expect_identical(lines_of(root, "src/library/modreg/src/bvalue.f"), c("      end", "", "      b = 1"))
+})
+
+test_that("what was written for computers with 32 bits keeps its pointers and numbers on 64", {
+  root <- source_of(list("src/main/dotcode.c" = dll, "src/include/Rconfig.h.in" = names_and_strings))
+  expect_identical(perl("earliest_r_source.pl", "0.90.1", root)$status, 0L)
+  expect_identical(lines_of(root, "src/main/dotcode.c"), c("typedef void * (*DL_FUNC)();", dll[2]))
+
+  # R hands over int, and these files of 0.63 took it for long. A longint is an int already.
+  long <- function(n) c("static longint x;", paste0("long", rep(" *a;", n)))
+  files <- list("src/include/Platform.h.in" = pasted,
+                "src/library/modreg/src/ksmooth.c" = long(2), "src/library/modreg/src/loessc.c" = long(67),
+                "src/library/lqs/src/lqs.c" = long(26), "src/appl/loglin.c" = long(47))
+  root <- source_of(files)
+  got <- perl("earliest_r_source.pl", "0.63.3", root)
+  expect_identical(got$status, 0L, info = got$log)
+  expect_identical(lines_of(root, "src/library/modreg/src/ksmooth.c"), c("static longint x;", "int *a;", "int *a;"))
+  expect_identical(lines_of(root, "src/appl/loglin.c")[48], "int *a;")
+})
+
+test_that("R 1.2.0's suffix of libraries is put together as gcc 4 wants it", {
+  text <- c("x = #x ## \"_\"", "# define DYNLOADEXT  \".\" ## SHLIB_EXT")
+  root <- source_of(list("src/include/Defn.h" = text))
+  expect_identical(perl("earliest_r_source.pl", "1.2", root)$status, 0L)
+  expect_identical(lines_of(root, "src/include/Defn.h"), c("x = #x \"_\"", "# define DYNLOADEXT  \".\" SHLIB_EXT"))
 })
 
 #' The files earliest_r_pages.pl makes of a package's examples in `lines`, as one list of lines per page.

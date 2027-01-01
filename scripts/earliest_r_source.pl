@@ -1,19 +1,21 @@
 # Changes the unpacked source of an early release of R where Debian 5 needs it, and prints each file it changed and why:
 #   perl scripts/earliest_r_source.pl <release> <folder>
 # The releases that need a change are those of the 89 whose source has the text and is compiled with it. Every file is
-# looked at first: if one doesn't have its text as often as it should, this stops and changes none. No change adds or takes a line, so
-# none moves what gcov counts. It runs in the container, which has Perl and no R. config.guess and config.sub are
-# replaced by scripts/earliest_r.sh.
+# looked at first: if one doesn't have its text as often as it should, this stops and changes none. No change adds or
+# takes a line, so none moves what gcov counts. It runs in the container, which has Perl and no R. config.guess and
+# config.sub are replaced by scripts/earliest_r.sh.
 use strict;
 use warnings;
 
 # A release as one number: 0.50-a4 is 5000, 1.4.1 is 10401.
 sub number { my ($a, $b, $c) = $_[0] =~ /^(\d+)\.(\d+)(?:\.(\d+))?/; 10000 * $a + 100 * $b + ($c || 0) }
 
-# Each: the file, the first and the last release that needs it, the text, what takes its place, why, and how often the
-# text is there, once if nothing is said.
+# Each: the file, the first and the last release that needs it, the text or a pattern, what takes its place, why, and how
+# often it is there, once if nothing is said.
 my $fpu = 'the floating point mode is set by the macro of glibc 2.1, as the function of glibc 2.0 is gone';
 my $paste = 'gcc 4 does not paste a name and a string together';
+my $int = 'it takes the int that R hands over as int, where a long is longer than that';
+my $modreg = 'src/library/modreg/src';
 my @changes = (
   (map { ['src/unix/system.c', '0.49', '0.63.2', "__setfpucw($_);", "{ fpu_control_t cw = $_; _FPU_SETCW(cw); }", $fpu] }
     '_FPU_IEEE', '_FPU_DEFAULT'),
@@ -22,6 +24,7 @@ my @changes = (
   (map { ['src/include/Rconfig.h.in', '0.65', '0.90.1', @$_, $paste], ['src/include/config.h.in', '0.99', '1.1.1', @$_, $paste] }
     ['#x ## "_"', '#x "_"'], ['"." ## SHLIBEXT', '"." SHLIBEXT']),
   ['src/include/Defn.h', '1.2', '1.2', '#x ## "_"', '#x "_"', $paste],
+  ['src/include/Defn.h', '1.2', '1.2', '"." ## SHLIB_EXT', '"." SHLIB_EXT', $paste],
   ['src/main/gram.c', '0.50-a1', '0.50-a1', 'extern char *malloc(), *realloc();', 'extern void *malloc(), *realloc();',
    'the parser that yacc wrote declares malloc() as the system does'],
   # A fault of R 0.49 itself. It stops at the first character without a code in its own font files, so that no
@@ -37,9 +40,17 @@ my @changes = (
   ['src/include/Rconnections.h', '1.7.0', '1.7.1', '#ifdef _ZLIB_H', '#if defined(_ZLIB_H) || defined(ZLIB_H)',
    'it also knows zlib 1.2 by its header'],
   # Two releases have Fortran that g77 took and gfortran does not.
-  (map { ["src/library/modreg/src/$$_[0].f", '0.63', '0.63', "\n&     ", "\n     &", 'a line goes on by & in the sixth column, not the first', $$_[1]] }
+  (map { ["$modreg/$$_[0].f", '0.63', '0.63', "\n&     ", "\n     &", 'a line goes on by & in the sixth column, not the first', $$_[1]] }
     ['qsbart', 7], ['sbart', 12], ['sgram', 11], ['sinerp', 3], ['sslvrg', 9], ['stxwx', 1]),
-  ['src/library/modreg/src/bvalue.f', '0.64', '0.64', "\n\f\n", "\n\n", 'a line with a page break alone is empty']);
+  ["$modreg/bvalue.f", '0.64', '0.64', "\n\f\n", "\n\n", 'a line with a page break alone is empty'],
+  # These were written for computers with 32 bits, where an int, a long and a pointer are of one length. With 64 the
+  # examples of loess() and nls() end R. Later releases have the same changes.
+  (map { [$$_[0], $$_[1], $$_[2], qr/\blong\b/, 'int', $int, $$_[3]] }
+    ["$modreg/loessc.c", '0.63', '0.63.1', 19], ["$modreg/loessc.c", '0.63.2', '0.63.3', 67],
+    ["$modreg/ksmooth.c", '0.63', '0.63.3', 2], ['src/appl/loglin.c', '0.63.2', '0.63.3', 47],
+    ['src/library/lqs/src/lqs.c', '0.63.3', '0.63.3', 26], ['src/appl/chisqsim.c', '0.65', '0.65', 19]),
+  ['src/main/dotcode.c', '0.64', '0.90.1', 'typedef int (*DL_FUNC)();', 'typedef void * (*DL_FUNC)();',
+   'what a function of .Call and .External hands back is a pointer, not cut to an int']);
 
 my ($release, $root) = @ARGV;
 my $n = number($release);
@@ -53,11 +64,12 @@ for my $change (@changes) {
     local $/;
     $text{$file} = <$in>;
   }
-  my $found = () = $text{$file} =~ /\Q$from\E/g;
+  my $pattern = ref $from ? $from : qr/\Q$from\E/;
+  my $found = () = $text{$file} =~ /$pattern/g;
   if ($found != ($times || 1)) {
     push @wrong, "R $release\'s $file has '" . join(' ', split ' ', $from) . "' $found times, not " . ($times || 1);
   } else {
-    $text{$file} =~ s/\Q$from\E/$to/g;
+    $text{$file} =~ s/$pattern/$to/g;
     push @{$why{$file}}, $why;
   }
 }
