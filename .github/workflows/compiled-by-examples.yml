@@ -5,6 +5,8 @@ name: Compiled code that R's examples ran
 # release, so nothing is measured again. Without publish the run only prints them.
 # See "Coverage of R's own packages" in README.md.
 on:
+  push:
+    branches: [compiled-by-examples]
   workflow_dispatch:
     inputs:
       releases:
@@ -187,3 +189,30 @@ jobs:
             echo "::error::not written back: ${not_written[*]}"
             exit 1
           fi
+
+  suite:
+    needs: table
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    container: rocker/r2u:noble@sha256:cba79a1ae43bc489581624a88d70944e33038b7997c6d58776fc41073c275360
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: bash tests/check-pins.sh
+      - name: Tools
+        run: |
+          set -euo pipefail
+          apt-get update -qq || true
+          apt-get install -y --no-install-recommends pkg-config jq libcurl4-openssl-dev libssl-dev
+          Rscript -e '
+            source("scripts/config.R"); source("scripts/coverage.R"); use_ppm_source()
+            need <- c("covr", "testthat", "DBI", "RSQLite", "jsonlite", "callr", "pkgdepends")
+            install.packages(need)
+            if (!all(vapply(need, requireNamespace, logical(1), quietly = TRUE))) quit(status = 1)
+          '
+      - run: Rscript tests/testthat.R
