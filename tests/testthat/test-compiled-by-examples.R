@@ -124,21 +124,28 @@ test_that("the table has all packages together, then each package with compiled 
 .fill_workflow <- function() yaml::read_yaml(test_path("..", "..", ".github", "workflows", "compiled-by-examples.yml"))
 
 #' Runs the step `name` of the workflow's `job` as GitHub runs it, with a stand-in for gh whose release is a folder
-#' that holds `release`, files by the name of their asset. `files` are put in the step's folder first. An upload
-#' whose files match `break_upload` fails. Gives the step's exit status and output, the release's folder after it, what
-#' was uploaded, what the step wrote to GITHUB_OUTPUT, and its folder.
-fill_step <- function(job, name, release, env = character(), files = list(), break_upload = "", envir = parent.frame()) {
-  root <- withr::local_tempdir(.local_envir = envir)
-  for (d in c("bin", "release", "figures")) dir.create(file.path(root, d))
-  file.symlink(normalizePath(test_path("..", "..", "scripts")), file.path(root, "scripts"))
-  for (f in names(release)) file.copy(release[[f]], file.path(root, "release", f))
-  for (f in names(files)) file.copy(files[[f]], file.path(root, f))
+#' that holds `release`, files by the name of their asset. `files` are put in the step's folder first. As gh does, it
+#' deletes the old asset before it uploads the new one, and then an upload whose file matches `break_upload` fails.
+#' The count of a shard's rows that is the `break_count`th fails too. With `after`, what this gave for an earlier step,
+#' the step runs where that one did. Gives the step's exit status and output, the release's folder after it, what was
+#' uploaded and what was tried, what the step wrote to GITHUB_OUTPUT and to the summary, and its folder.
+fill_step <- function(job, name, release = list(), env = character(), files = list(), break_upload = "", break_count = 0L, after = NULL,
+                      envir = parent.frame()) {
+  root <- if (is.null(after)) withr::local_tempdir(.local_envir = envir) else after$root
   stub <- function(command, ...) {
     writeLines(c("#!/bin/bash", ...), file.path(root, "bin", command))
     Sys.chmod(file.path(root, "bin", command), "755")
   }
+  if (is.null(after)) {
+    for (d in c("bin", "release", "figures")) dir.create(file.path(root, d))
+    file.symlink(normalizePath(test_path("..", "..", "scripts")), file.path(root, "scripts"))
+    for (f in names(release)) file.copy(release[[f]], file.path(root, "release", f))
+    for (f in names(files)) file.copy(files[[f]], file.path(root, f))
+  }
   stub("sleep", "exit 0")
-  stub("Rscript", sprintf('exec "%s" "$@"', file.path(R.home("bin"), "Rscript")))
+  stub("Rscript", 'if [[ "$*" == *summary_row_count* ]]; then', '  echo x >> "$ROOT/counts.txt"',
+       '  if [ "$(grep -c x "$ROOT/counts.txt")" -eq "$BREAK_COUNT" ]; then exit 1; fi', "fi",
+       sprintf('exec "%s" "$@"', file.path(R.home("bin"), "Rscript")))
   stub("gh", 'command="$1 $2 $3"', "shift 3", 'case "$command" in',
        '  "release view internal")',
        '    listing=$(cd "$ROOT/release" && for f in *; do jq -n --arg n "$f" --argjson s "$(wc -c < "$f")" \'{name: $n, size: $s}\'; done | jq -s "{assets: .}")',
@@ -147,21 +154,22 @@ fill_step <- function(job, name, release, env = character(), files = list(), bre
        '    want=()', '    while [ $# -gt 0 ]; do case "$1" in --pattern) want+=("$2"); shift ;; --dir) dir=$2; shift ;; esac; shift; done',
        '    for f in "${want[@]}"; do cp "$ROOT/release/$f" "$dir/" || exit 1; done ;;',
        '  "release upload internal")',
-       '    if [ -n "$BREAK_UPLOAD" ] && [[ "$1" =~ $BREAK_UPLOAD ]]; then exit 1; fi',
-       '    basename "$1" >> "$ROOT/uploads.txt"; cp "$1" "$ROOT/release/" ;;',
+       '    f=$(basename "$1"); echo "$f" >> "$ROOT/tried.txt"; rm -f "$ROOT/release/$f"',
+       '    if [ -n "$BREAK_UPLOAD" ] && [[ "$f" =~ $BREAK_UPLOAD ]]; then exit 1; fi',
+       '    echo "$f" >> "$ROOT/uploads.txt"; cp "$1" "$ROOT/release/" ;;',
        '  *) echo "gh $command: not expected" >&2; exit 1 ;;', "esac")
-  steps <- .fill_workflow()$jobs[[job]]$steps
-  run <- Filter(function(s) identical(s$name, name), steps)[[1]]$run
-  writeLines(run, file.path(root, "step.sh"))
+  writeLines(.fill_named(job, name)$run, file.path(root, "step.sh"))
   log <- withr::with_envvar(
-    c(ROOT = root, BREAK_UPLOAD = break_upload, INTERNAL_TAG = "internal", GITHUB_OUTPUT = file.path(root, "output.txt"), SHARD_INDEX = NA,
-      PATH = paste(file.path(root, "bin"), Sys.getenv("PATH"), sep = ":"), env),
+    c(ROOT = root, BREAK_UPLOAD = break_upload, BREAK_COUNT = break_count, INTERNAL_TAG = "internal", SHARD_INDEX = NA,
+      GITHUB_OUTPUT = file.path(root, "output.txt"), GITHUB_STEP_SUMMARY = file.path(root, "summary.md"),
+      GITHUB_RUN_ID = "77", GITHUB_RUN_ATTEMPT = "2", PATH = paste(file.path(root, "bin"), Sys.getenv("PATH"), sep = ":"), env),
     withr::with_dir(root, suppressWarnings(system2(
       "bash", c("--noprofile", "--norc", "-e", "-o", "pipefail", "step.sh"), stdout = TRUE, stderr = TRUE))))
   read <- function(f) if (file.exists(file.path(root, f))) readLines(file.path(root, f)) else character()
-  list(status = c(attr(log, "status"), 0L)[1], log = as.character(log), release = file.path(root, "release"),
-       uploads = read("uploads.txt"), output = read("output.txt"), root = root)
+  list(status = c(attr(log, "status"), 0L)[1], log = as.character(log), release = file.path(root, "release"), uploads = read("uploads.txt"),
+       tried = read("tried.txt"), output = read("output.txt"), summary = read("summary.md"), root = root)
 }
+.fill_named <- function(job, name) Filter(function(s) identical(s$name, name), .fill_workflow()$jobs[[job]]$steps)[[1]]
 
 #' The raw file and the shard of a kept run, by their names on the internal release.
 kept_assets <- function(kept, version, envir = parent.frame()) {
@@ -199,43 +207,150 @@ test_that("a release is read from its raw file, and one that doesn't fit its sha
   expect_length(list.files(file.path(got$root, "out")), 0L)
 })
 
-test_that("the figures go into each release's own shard, and a release that can't be written back costs no other", {
-  here <- environment()
-  runs <- lapply(c("4.5.2" = "4.5.2", "4.5.3" = "4.5.3", "4.6.2" = "4.6.2"), kept_run, envir = here)
-  figures <- lapply(runs[1:2], function(kept) {
-    csv <- withr::local_tempfile(fileext = ".csv", .local_envir = here)
+.write_step <- "Write the figures into the shards on the internal release"
+.say_step <- "Say what was not written, and what is missing"
+.shard_of <- function(version) sprintf("cran-coverage-shard-base-r-%s.db", version)
+
+#' What the publish job finds: a kept run of each of `versions`, their files on the release, and the figures of `of`.
+publish_job <- function(versions, of = versions, envir = parent.frame()) {
+  runs <- lapply(stats::setNames(versions, versions), kept_run, envir = envir)
+  figures <- lapply(runs[of], function(kept) {
+    csv <- withr::local_tempfile(fileext = ".csv", .local_envir = envir)
     utils::write.csv(compiled_from_kept(kept$raw, kept$db), csv, row.names = FALSE)
     csv
   })
-  names(figures) <- sprintf("figures/%s.csv", names(figures))
-  release <- do.call(c, unname(Map(kept_assets, runs, names(runs), MoreArgs = list(envir = here))))
-  shard <- function(got, version) file.path(got$release, sprintf("cran-coverage-shard-base-r-%s.db", version))
-  step <- "Write the figures into the shards on the internal release"
+  list(runs = runs, figures = stats::setNames(figures, sprintf("figures/%s.csv", of)),
+       release = do.call(c, unname(Map(kept_assets, runs, versions, MoreArgs = list(envir = envir)))))
+}
+.md5 <- function(file) tools::md5sum(file)[[1]]
 
-  got <- fill_step("publish", step, release, files = figures)
+test_that("the figures go into each release's own shard, and a release that can't be written back costs no other", {
+  job <- publish_job(c("4.5.2", "4.5.3", "4.6.2"), of = c("4.5.2", "4.5.3"))
+  shard <- function(got, version) file.path(got$release, .shard_of(version))
+
+  got <- fill_step("publish", .write_step, job$release, files = job$figures)
   expect_identical(got$status, 0L, info = got$log)
-  expect_identical(got$uploads, basename(c(shard(got, "4.5.2"), shard(got, "4.5.3"))))
-  expect_setequal(list.files(got$release), names(release))
+  expect_identical(got$uploads, .shard_of(c("4.5.2", "4.5.3")))
+  expect_setequal(list.files(got$release), names(job$release))
   for (version in c("4.5.2", "4.5.3")) {
     rows <- .table(shard(got, version))
-    expect_equal(rows[.filled], runs[[version]]$rows[.filled], ignore_attr = TRUE)
+    expect_equal(rows[.filled], job$runs[[version]]$rows[.filled], ignore_attr = TRUE)
     expect_identical(unique(rows$version), version)
   }
-  expect_identical(tools::md5sum(shard(got, "4.6.2"))[[1]], tools::md5sum(runs[["4.6.2"]]$db)[[1]])
+  expect_identical(.md5(shard(got, "4.6.2")), .md5(job$runs[["4.6.2"]]$db))
 
   # 4.5.2 was measured again after its figures were worked out.
   again <- kept_run("4.5.2", change = function(d) transform(d, compiled_lines_total = compiled_lines_total + (package == "stats")))
-  release[["cran-coverage-shard-base-r-4.5.2.db"]] <- again$db
-  got <- fill_step("publish", step, release, files = figures)
+  release <- utils::modifyList(job$release, stats::setNames(list(again$db), .shard_of("4.5.2")))
+  got <- fill_step("publish", .write_step, release, files = job$figures)
   expect_identical(got$status, 1L)
-  expect_identical(got$uploads, basename(shard(got, "4.5.3")))
-  expect_match(got$log, "::error::not written back: 4.5.2$", all = FALSE)
-  expect_identical(tools::md5sum(shard(got, "4.5.2"))[[1]], tools::md5sum(again$db)[[1]])
+  expect_identical(got$uploads, .shard_of("4.5.3"))
+  expect_identical(.md5(shard(got, "4.5.2")), .md5(again$db))
+  said <- fill_step("publish", .say_step, after = got)
+  expect_match(said$log, "::error::not written back: R 4.5.2$", all = FALSE)
+  expect_false(any(grepl("missing", said$log)))
+  expect_match(said$summary, '-f releases="4.5.2"$', all = FALSE)
 
-  got <- fill_step("publish", step, release[-4], files = figures, break_upload = "4.5.3")
+  # Once more, as when the job is run again alone.
+  got <- fill_step("publish", .write_step, job$release, files = job$figures)
+  expect_identical(fill_step("publish", .write_step, after = got)$status, 0L)
+})
+
+test_that("the first upload that fails ends the job: that shard is kept and named, and no later one is touched", {
+  job <- publish_job(c("4.5.2", "4.5.3", "4.6.2"))
+  got <- fill_step("publish", .write_step, job$release, files = job$figures, break_upload = "4[.]5[.]3")
   expect_identical(got$status, 1L)
-  expect_match(got$log, "::error::not written back: 4.5.2 4.5.3$", all = FALSE)
-  expect_length(got$uploads, 0L)
+  expect_identical(got$uploads, .shard_of("4.5.2"))
+  expect_identical(unique(got$tried), .shard_of(c("4.5.2", "4.5.3")))
+  expect_false(file.exists(file.path(got$release, .shard_of("4.5.3"))))           # gh had deleted it
+  expect_identical(.md5(file.path(got$release, .shard_of("4.6.2"))), .md5(job$runs[["4.6.2"]]$db))
+
+  # What the artifact takes has the shard that is gone, with its figures.
+  keep <- .fill_named("publish", "Keep the shards")
+  kept <- Sys.glob(file.path(got$root, keep$with$path))
+  expect_true(.shard_of("4.5.3") %in% basename(kept))
+  expect_equal(.table(kept[basename(kept) == .shard_of("4.5.3")])[.filled], job$runs[["4.5.3"]]$rows[.filled], ignore_attr = TRUE)
+  expect_identical(keep[["if"]], "failure() || cancelled()")
+  expect_identical(keep$with[["retention-days"]], 90L)
+
+  said <- fill_step("publish", .say_step, after = got)
+  expect_match(said$log, paste0("^::error::", .shard_of("4.5.3"), " may be missing from internal"), all = FALSE)
+  expect_match(said$log, "^::error::not written back: R 4.6.2$", all = FALSE)
+  artifact <- sub("${{ github.run_attempt }}", "2", keep$with$name, fixed = TRUE)
+  for (text in list(said$log, said$summary)) {
+    expect_true(paste("    gh run download 77 -n", artifact, "-D unsent") %in% text)
+    expect_true(paste0("    gh release upload internal unsent/", .shard_of("4.5.3"), " --clobber") %in% text)
+    expect_match(text, '-f publish=true -f releases="4.6.2"$', all = FALSE)
+  }
+  # The job can be run again alone, and then takes every artifact of this name for figures.
+  takes <- Filter(function(s) grepl("download-artifact", s$uses %||% ""), .fill_workflow()$jobs$publish$steps)[[1]]$with$pattern
+  expect_false(grepl(utils::glob2rx(takes), artifact))
+})
+
+test_that("a job that is cut off in an upload names that shard, and one that had not begun names none as missing", {
+  job <- publish_job("4.5.3")
+  got <- fill_step("publish", .say_step, job$release, files = job$figures)
+  expect_match(got$log, "^::error::not written back: R 4.5.3$", all = FALSE)
+  expect_false(any(grepl("missing", got$log)))
+  writeLines(.shard_of("4.5.3"), file.path(got$root, "out", "uploading.txt"))
+  expect_match(fill_step("publish", .say_step, after = got)$log, paste(.shard_of("4.5.3"), "may be missing"), all = FALSE)
+  expect_identical(.fill_named("publish", .say_step)[["if"]], "failure() || cancelled()")
+  # The step is cut off before the job is, so that the two after it have time.
+  expect_lt(.fill_named("publish", .write_step)[["timeout-minutes"]], .fill_workflow()$jobs$publish[["timeout-minutes"]])
+})
+
+test_that("a shard that is not sent, as its rows could not be counted, is not reported as written", {
+  job <- publish_job(c("4.5.2", "4.5.3"))
+  # The first count is of the shard as it comes from the release, the second is publish_db's.
+  got <- fill_step("publish", .write_step, job$release, files = job$figures, break_count = 2L)
+  expect_match(got$log, "refusing to publish shard DB", all = FALSE)
+  expect_identical(got$status, 1L)
+  expect_identical(got$uploads, .shard_of("4.5.3"))
+  expect_false(any(grepl("has the figures of R 4.5.2", got$log)))
+  expect_identical(.md5(file.path(got$release, .shard_of("4.5.2"))), .md5(job$runs[["4.5.2"]]$db))
+  said <- fill_step("publish", .say_step, after = got)
+  expect_match(said$log, "^::error::not written back: R 4.5.2$", all = FALSE)
+  expect_false(any(grepl("missing", said$log)))
+})
+
+test_that("a shard that is not on the release, or can't be read, is named and not filled", {
+  job <- publish_job(c("4.5.2", "4.5.3"))
+  unreadable <- withr::local_tempfile(lines = "not a database")
+  for (release in list(job$release[names(job$release) != .shard_of("4.5.2")],
+                       utils::modifyList(job$release, stats::setNames(list(unreadable), .shard_of("4.5.2"))))) {
+    got <- fill_step("publish", .write_step, release, files = job$figures)
+    expect_identical(got$status, 1L)
+    expect_identical(got$uploads, .shard_of("4.5.3"))
+    expect_identical(grep("4.5.2", got$log, value = TRUE), paste(.shard_of("4.5.2"), "is not on internal, or could not be read"))
+    expect_false(any(grepl("^Error", got$log)))
+  }
+})
+
+test_that("a shard that already has other figures is left as it was, and they are named", {
+  kept <- kept_run()
+  figures <- compiled_from_kept(kept$raw, kept$db)
+  other <- figures
+  other[other$package == "stats", c("compiled_examples_covered", "compiled_examples_pct")] <- list(2L, 100)
+  other[other$package == "base", .filled] <- NA
+  fill_shard(other, kept$db)
+  before <- .md5(kept$db)
+  expect_error(fill_shard(figures, kept$db), paste0(
+    "^R 4.5.3: its shard already has other figures: stats compiled_examples_covered 2, not 1; stats compiled_examples_pct 100, not 50$"))
+  expect_identical(.md5(kept$db), before)
+  # Nor are figures taken away.
+  none <- figures
+  none[none$package == "stats", .filled] <- NA
+  done <- kept_run()
+  fill_shard(figures, done$db)
+  expect_error(fill_shard(none, done$db), "stats compiled_either_covered 2, not NA")
+
+  job <- publish_job(c("4.5.2", "4.5.3"))
+  job$release[[.shard_of("4.5.3")]] <- kept$db
+  got <- fill_step("publish", .write_step, job$release, files = job$figures)
+  expect_identical(got$status, 1L)
+  expect_identical(got$uploads, .shard_of("4.5.2"))
+  expect_match(got$log, "its shard already has other figures: stats", all = FALSE)
+  expect_identical(.md5(file.path(got$release, .shard_of("4.5.3"))), before)
 })
 
 test_that("only a run asked to publish can write to a release, at most ten releases are read at once, and one costs no other", {
@@ -244,7 +359,11 @@ test_that("only a run asked to publish can write to a release, at most ten relea
   rights <- lapply(workflow$jobs, `[[`, "permissions")
   expect_identical(Filter(Negate(is.null), rights), list(publish = list(contents = "write")))
   expect_match(workflow$jobs$publish[["if"]], "&& inputs.publish", fixed = TRUE)
-  expect_identical(workflow$jobs$publish$concurrency$group, "cran-coverage-update")
+  # YAML reads the key `on` as true. A run that nobody starts by hand has no inputs.
+  expect_identical(names(workflow[["TRUE"]]), "workflow_dispatch")
+  expect_identical(workflow[["TRUE"]]$workflow_dispatch$inputs$publish[c("type", "default")], list(type = "boolean", default = FALSE))
+  # It neither runs beside update.yml, which merges the shards, nor ends a run of it.
+  expect_identical(workflow$jobs$publish$concurrency, list(group = "cran-coverage-update", "cancel-in-progress" = FALSE))
   expect_identical(workflow$jobs$read$strategy[["max-parallel"]], 10L)
   expect_false(workflow$jobs$read$strategy[["fail-fast"]])
   writes <- vapply(workflow$jobs, function(j) any(grepl("publish_db|release upload", unlist(lapply(j$steps, `[[`, "run")))), NA)

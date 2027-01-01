@@ -30,16 +30,16 @@ compiled_from_kept <- function(raw_dir, shard) {
                base_r_compiled_by_examples(examples[[p]], tests[[p]], p))
   }))
   # A package that covr did not instrument has no figures, whatever gcov counted of it.
-  figures[.shard_counts(shard)$covr_status %in% "covr_error", -(1:2)] <- NA
+  figures[.shard_rows(shard)$covr_status %in% "covr_error", -(1:2)] <- NA
   .same_counts(figures, shard)
   figures
 }
 
-#' What the shard has of each package's compiled code, in the order of BASE_R_PACKAGES.
-.shard_counts <- function(shard) {
+#' The shard's rows of R's packages, in the order of BASE_R_PACKAGES. Opens it for reading only.
+.shard_rows <- function(shard) {
   con <- DBI::dbConnect(RSQLite::SQLite(), shard, flags = RSQLite::SQLITE_RO)
   on.exit(DBI::dbDisconnect(con))
-  rows <- DBI::dbGetQuery(con, "SELECT package, covr_status, compiled_lines_total, compiled_lines_covered FROM coverage_summary")
+  rows <- DBI::dbGetQuery(con, "SELECT * FROM coverage_summary")
   rows[match(BASE_R_PACKAGES, rows$package), ]
 }
 
@@ -50,7 +50,7 @@ compiled_from_kept <- function(raw_dir, shard) {
   if (!identical(unique(figures$version), version)) {
     stop(shard, " is of R ", version, ", and the figures are of R ", paste(unique(figures$version), collapse = " and "), call. = FALSE)
   }
-  has <- .shard_counts(shard)
+  has <- .shard_rows(shard)
   differs <- function(column) is.na(figures[[column]]) != is.na(has[[column]]) | (figures[[column]] != has[[column]]) %in% TRUE
   wrong <- which(differs("compiled_lines_total") | differs("compiled_lines_covered"))
   if (length(wrong)) {
@@ -61,10 +61,27 @@ compiled_from_kept <- function(raw_dir, shard) {
   }
 }
 
+#' Stops when the shard already has figures of COMPILED_BY_EXAMPLES that are not those of `figures`, and
+#' names them: they may be of a later run of R than the one that was read.
+.no_other_figures <- function(figures, shard) {
+  has <- .shard_rows(shard)
+  other <- unlist(lapply(intersect(COMPILED_BY_EXAMPLES, names(has)), function(column) {
+    now <- has[[column]]
+    new <- figures[[column]]
+    at <- which(!is.na(now) & (is.na(new) | abs(now - new) > 1e-6))
+    sprintf("%s %s %s, not %s", has$package[at], column, now[at], new[at])
+  }))
+  if (length(other)) {
+    stop("R ", base_r_shard_version(shard), ": its shard already has other figures: ", paste(other, collapse = "; "), call. = FALSE)
+  }
+}
+
 #' Writes the figures of COMPILED_BY_EXAMPLES into the shard, and changes nothing else in it. The shard
-#' may have been made again since they were worked out, so its counts are compared once more.
+#' may have been made again since they were worked out, so its counts are compared once more, and figures
+#' it has already are not replaced by others.
 fill_shard <- function(figures, shard) {
   .same_counts(figures, shard)
+  .no_other_figures(figures, shard)
   con <- open_db(shard)
   on.exit(DBI::dbDisconnect(con))
   DBI::dbWithTransaction(con, DBI::dbExecute(

@@ -134,7 +134,7 @@ jobs:
       contents: write
     runs-on: ubuntu-latest
     container: rocker/r2u:noble@sha256:cba79a1ae43bc489581624a88d70944e33038b7997c6d58776fc41073c275360
-    timeout-minutes: 60
+    timeout-minutes: 90
     concurrency:
       group: cran-coverage-update
       cancel-in-progress: false
@@ -162,7 +162,12 @@ jobs:
           path: figures
           merge-multiple: true
       # Each shard is taken from the release anew, since it may have been made again while this job waited.
+      # gh deletes the old file before it uploads the new one, so an upload that fails leaves the release
+      # without that shard. The first one to fail ends the job, before it can cost another. It is tried for
+      # a quarter of an hour. Without that, 60 shards take some ten minutes, so the rest of the time is for
+      # uploads that work at a later try. The step ends before the job does, so the two after it can run.
       - name: Write the figures into the shards on the internal release
+        timeout-minutes: 80
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -171,19 +176,67 @@ jobs:
           SHARD_INDEX=base-r
           source scripts/leg_release.sh
           listing=$(with_retries 3 30 gh release view "$INTERNAL_TAG" --json assets)
-          not_written=()
+          all_written=1
           for figures in figures/*.csv; do
             release=$(basename "$figures" .csv)
             SHARD_ASSET=cran-coverage-shard-base-r-$release.db
             PRIOR_ROWS=$(fetch_shard_db "$listing")
-            if [ "$PRIOR_ROWS" -gt 0 ] && Rscript scripts/compiled_by_examples.R fill "$figures" out/cran-coverage.db &&
-              publish_db now && [ "$db_failed" -eq 0 ]; then
-              echo "$SHARD_ASSET has the figures of R $release"
-            else
-              not_written+=("$release")
+            if [ "$PRIOR_ROWS" -eq 0 ]; then
+              echo "$SHARD_ASSET is not on $INTERNAL_TAG, or could not be read"
+              all_written=0
+              continue
+            fi
+            if ! Rscript scripts/compiled_by_examples.R fill "$figures" out/cran-coverage.db; then
+              all_written=0
+              continue
+            fi
+            echo "$SHARD_ASSET" > out/uploading.txt
+            publish_db now
+            if [ "$db_failed" -ne 0 ]; then exit 1; fi
+            rm out/uploading.txt
+            # publish_db makes this file only once it has counted the rows. When it can't, it says so,
+            # leaves the release as it is, and doesn't fail.
+            if [ ! -e "out/$SHARD_ASSET" ]; then
+              all_written=0
+              continue
+            fi
+            echo "$release" >> out/written.txt
+            echo "$SHARD_ASSET has the figures of R $release"
+          done
+          if [ "$all_written" -eq 0 ]; then exit 1; fi
+      # Not named compiled-by-examples-*: the job can be run again alone, and takes those for figures.
+      - name: Keep the shards
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@v7
+        with:
+          name: shards-unsent-attempt-${{ github.run_attempt }}
+          path: out/*.db
+          if-no-files-found: ignore
+          retention-days: 90
+      - name: Say what was not written, and what is missing
+        if: failure() || cancelled()
+        run: |
+          set -euo pipefail
+          say() { printf '%s\n' "$@" | tee -a "$GITHUB_STEP_SUMMARY"; }
+          mkdir -p out
+          touch out/uploading.txt out/written.txt
+          missing=$(cat out/uploading.txt)
+          if [ -n "$missing" ]; then
+            echo "::error::$missing may be missing from $INTERNAL_TAG; put the copy in this run's artifacts back before the next run"
+            say "$missing may be missing from $INTERNAL_TAG: gh deletes the old file before it uploads the new one, and that upload failed or was cut off. The copy in this run's artifacts has the figures. To put it back:" "" \
+              "    gh run download $GITHUB_RUN_ID -n shards-unsent-attempt-$GITHUB_RUN_ATTEMPT -D unsent" \
+              "    gh release upload $INTERNAL_TAG unsent/$missing --clobber" ""
+          fi
+          left=""
+          for figures in figures/*.csv; do
+            release=$(basename "$figures" .csv)
+            if [ -e "$figures" ] && [ "$missing" != "cran-coverage-shard-base-r-$release.db" ] &&
+              ! grep -qxF -- "$release" out/written.txt; then
+              left="$left $release"
             fi
           done
-          if [ "${#not_written[@]}" -gt 0 ]; then
-            echo "::error::not written back: ${not_written[*]}"
-            exit 1
+          if [ -n "$left" ]; then
+            echo "::error::not written back: R$left"
+            say "Not written back: R$left. Their shards on $INTERNAL_TAG are as they were. The log of the step that writes says why, unless the job ended before it came to them. To try them again:" "" \
+              "    gh workflow run compiled-by-examples.yml -f publish=true -f releases=\"${left# }\"" ""
           fi
