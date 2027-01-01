@@ -181,6 +181,8 @@ tests)
     goals=$(cat Makefile Makefile.common 2> /dev/null | sed -n 's/^\(test-[A-Za-z0-9_-]*\):.*/\1/p' | sort -u |
       grep -v -i -E '^test-(Examples|Internet|all|Packages|Recommended|Base|Specific-|Gct|Vgct|codoc|undoc|FF|Doc|S3)' | tr '\n' ' ')
   fi
+  # R 0.60 to 0.64 or so has one list of files and no goal for it.
+  if [ -z "${goals// /}" ]; then goals=$(echo 'print-out: ; @echo $(TESTout)' | make -s -f Makefile -f - print-out 2> /dev/null); fi
   say NOTE "goals: $goals"
   for g in $goals; do timed "$g" 2400 $log make -k $g; done
   # The tests in the packages' own folders, as tools::testInstalledPackage() runs them.
