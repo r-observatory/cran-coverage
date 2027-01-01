@@ -62,9 +62,10 @@ packages)
   localedef -i en_US -f UTF-8 en_US.UTF-8
   grep -c -i 'not be authenticated\|NO_PUBKEY\|KEYEXPIRED' $O/apt.log
   ln -sf bash /bin/sh
-  flags="-O0 --coverage -w -D_Xconst=const"
+  # gcov only once configure is done: its .gcno files make old ones take .gcno for the suffix of programs.
+  flags="-O0 -w -D_Xconst=const"
   if [ "$N" -lt 20000 ]; then flags="$flags -rdynamic"; fi
-  for n in gcc g++ gfortran; do printf '#!/bin/bash\nexec /usr/bin/%s "$@" %s\n' $n "$flags" > /usr/local/bin/$n; chmod +x /usr/local/bin/$n; done
+  for n in gcc g++ gfortran; do printf '#!/bin/bash\nif [ -e /tmp/with-gcov ]; then set -- "$@" --coverage; fi\nexec /usr/bin/%s "$@" %s\n' $n "$flags" > /usr/local/bin/$n; chmod +x /usr/local/bin/$n; done
   ln -sf gcc /usr/local/bin/cc; ln -sf g++ /usr/local/bin/c++
   if [ "$N" -lt 20000 ]; then for n in f77 g77; do ln -sf gfortran /usr/local/bin/$n; done; fi
   # R before 1.2.0 asks perl -v for its version and knows only the text of Perl up to 5.005.
@@ -86,6 +87,9 @@ build)
   for f in $(grep -rlE '#x ## "_"|"\." ## SHLIBEXT' --include='*.h' --include='*.in' --include='*.h.in' .); do
     sed -i 's/#x ## "_"/#x "_"/; s/"\." ## SHLIBEXT/"." SHLIBEXT/' "$f"; say CHANGE "$f: no ## before a string"
   done
+  for f in $(grep -rl '#ifdef _ZLIB_H' src/include src/main); do
+    sed -i 's/#ifdef _ZLIB_H/#if defined(_ZLIB_H) || defined(ZLIB_H)/' "$f"; say CHANGE "$f: also knows zlib 1.2 by its header"
+  done
   opt=""
   if [ "$REC" != yes ]; then opt="$opt --without-recommended-packages"; fi
   if [ "$N" -lt 10200 ]; then opt="$opt --without-readline"; export PATH=$PATH:.; fi
@@ -93,6 +97,7 @@ build)
   if [ "$N" -ge 20000 ]; then export F77=gfortran FC=gfortran; jobs=-j4; else jobs=; fi
   say NOTE "configure$opt"
   timed configure 900 $O/configure.log ./configure $opt || { tail -n 30 $O/configure.log; say STOP "configure: $(grep -a -i 'error' $O/configure.log | tail -1)"; exit 1; }
+  touch /tmp/with-gcov
   grep -a -i 'R is now configured' -A 22 $O/configure.log
   if [ "$N" -lt 10200 ]; then grep -n -B3 -A3 'perl version is at least' configure; grep -a perl $O/configure.log; fi
   if ! timed make 3000 $O/make.log make $jobs; then
@@ -110,11 +115,12 @@ build)
     say STOP "make: $(grep -a -E 'error:|undefined reference|\*\*\*' $O/make.log | head -1)"; exit 1
   fi
   say BUILT yes
-  # Each R that a check starts is ended after 15 minutes, so that one that hangs costs no more than itself.
+  if [ "$N" -ge 20000 ]; then alarm=900; else alarm=120; fi
+  # Each R that a check starts is ended after a time, 15 minutes or 2, so that one that hangs costs no more than itself.
   for f in bin/exec/R bin/R.bin bin/R.binary; do
     if [ -f $f ]; then
       mv $f $f.real
-      printf '#!/bin/sh\nexec perl -e '"'"'alarm shift; exec {$ARGV[0]} @ARGV'"'"' 900 "$0.real" "$@"\n' > $f; chmod +x $f
+      printf '#!/bin/sh\nexec perl -e '"'"'alarm shift; exec {$ARGV[0]} @ARGV'"'"' %s "$0.real" "$@"\n' $alarm > $f; chmod +x $f
       say NOTE "time limit around $f"; break
     fi
   done
@@ -166,7 +172,7 @@ tests)
   log=$O/tests.log; export TEST_MC_CORES=4
   cd $B/tests 2> /dev/null || { say NOTE "no folder tests"; exit 0; }
   goals=$(cat Makefile Makefile.common 2> /dev/null | sed -n 's/^\(test-[A-Za-z0-9_-]*\):.*/\1/p' | sort -u |
-    grep -v -E '^test-(Examples|Internet|all|Packages|Recommended|BasePackages|Examples-.*)' | tr '\n' ' ')
+    grep -v -E '^test-(Examples|Internet|[Aa]ll|Packages|Recommended|BasePackages|Examples-.*)' | tr '\n' ' ')
   say NOTE "goals: $goals"
   for g in $goals; do timed "$g" 2400 $log make -k $g; done
   # The tests in the packages' own folders, as tools::testInstalledPackage() runs them.

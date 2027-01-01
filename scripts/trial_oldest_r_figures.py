@@ -8,13 +8,14 @@ over the objects; only files of R's source count, and none under tests/. The pac
 import collections, gzip, os, re, sys
 
 out, listing, version, image = sys.argv[1:5]
-CORE = ("src/main/", "src/nmath/", "src/appl/", "src/unix/")
+# R 0.49 to 0.62 or so have src/math and src/applc for src/nmath and src/appl, and src-c in a package for src.
+CORE = ("src/main/", "src/nmath/", "src/appl/", "src/unix/", "src/math/", "src/applc/")
 LINE = re.compile(r"\s*([0-9]+|#####|=====|-)\*?:\s*(\d+):")
 shipped = {re.sub(r"^(\./)?[^/]+/", "", n.rstrip("\n")) for n in open(listing, errors="replace")}
 
 
 def owner(f):
-    m = re.match(r"src/library/([^/]+)/src/", f)
+    m = re.match(r"src/library/([^/]+)/src(?:-c)?/", f)
     return m.group(1) if m else "base" if f.startswith(CORE) else "(none)"
 
 
@@ -37,9 +38,11 @@ def read(name):
                 if ":Source:" in row:
                     file = row.split(":Source:", 1)[1].strip()
                     file = os.path.normpath(os.path.join("/w/src", folder, file))
-                    inside = file.startswith("/w/src/")
-                    file = file[7:] if inside else file
-                    keep = inside and file in shipped and not file.startswith("tests/")
+                    if not file.startswith("/usr/"):
+                        # a parser's #line can name a folder of the one who made it, such as ../../../R/src/main/gram.y
+                        parts = file.split("/")
+                        file = next((p for i in range(len(parts) - 1) if (p := "/".join(parts[i:])) in shipped), file)
+                    keep = file in shipped and not file.startswith("tests/")
                 continue
             if count == "-":
                 continue
