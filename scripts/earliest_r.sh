@@ -75,7 +75,7 @@ forget() {
 # it, with the last lines that are there.
 whole() {
   local last
-  last=$(LC_ALL=C grep -a '[^[:space:]]' "$2" | tail -n 1)
+  last=$(LC_ALL=C grep -a '[^[:space:]]' "$2" | tail -n 1 | tr -d '\r')
   if [ -z "$last" ] || LC_ALL=C grep -a -q -F -e "> $last" -e "+ $last" "$3"; then return; fi
   fact cut-short "$1" "after $(LC_ALL=C sed -n 's/^[>+] \(.*[^[:space:]]\).*/\1/p' "$3" | tail -n 5 | tr '\t' ' ' | LC_ALL=C awk '{ printf "%s%s", s, $0; s = "; " }' | cut -c1-200)"
 }

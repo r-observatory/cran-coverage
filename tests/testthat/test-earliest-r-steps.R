@@ -112,10 +112,12 @@ test_that("each goal of R's tests runs, after one that fails too, and each faili
 
 test_that("a test whose output lacks its last line ended too early, also with exit code 0", {
   # R 0.90 does this in no-segfault: a program that it starts reads the rest of the test.
-  ends <- 'sed "s/^/> /; /eats()/q" <<< "$code"'
+  ends <- 'tr -d "\\r" <<< "$code" | sed "s/^/> /; /eats()/q"'
   makefile <- makefile("include Makefile.common", ".SUFFIXES: .R .Rin .Rout", "%.Rout: FORCE", "FORCE:", ".Rin.R:", "    cp $< $@", ".R.Rout:", "    ../bin/R < $< > $@")
-  files <- list("tests/Makefile" = makefile, "tests/Makefile.common" = makefile("test-Specific: whole.Rout short.Rout made.Rout stops.Rout indented.Rout"),
+  files <- list("tests/Makefile" = makefile, "tests/Makefile.common" = makefile("test-Specific: whole.Rout short.Rout made.Rout stops.Rout indented.Rout dos.Rout"),
                 "tests/whole.R" = c("eat", "1", ""), "tests/short.R" = c("1", "eats()", "f(x)", "g(x)"), "tests/indented.R" = c("f(", "  x)", ""),
+                # R 2.15.3's reg-IO.R has the line ends of Windows, which R leaves out of what it writes.
+                "tests/dos.R" = c("8\r", "9\r"),
                 # Without more, make would take away a test that it made itself, and then it can't be told.
                 "tests/made.Rin" = c("2", "eats()", "3"), "tests/stops.R" = c("stop()", "4"),
                 "src/library/stats/tests/nls.R" = c("5", "eats()", "6"), "src/library/stats/tests/ppr.R" = "7")
