@@ -233,6 +233,14 @@ test_that("a function that is gone once R is built is left out, and one that is 
   expect_identical(got$differences, data.frame(package = "stats", name = c("g", "made"), what = c("gone", "new"), lines = c(2L, 7L)))
 })
 
+test_that("a function that has counters in the source and none in the R that was built is said too", {
+  # As when the source has it twice, and the counters are in the one that isn't built.
+  got <- counted(names = c("stats\tf\t0 1 2\t4", "stats\tg\t\t3", "stats\th\t4 5\t1"))$results()
+  expect_identical(got$differences, data.frame(package = "stats", name = "g", what = "new", lines = 3L))
+  # One that became a generic has no code of its own.
+  expect_identical(nrow(counted(names = c("stats\tf\t0 1 2\t4", "stats\tg\t\t0", "stats\th\t4 5\t1"))$results()$differences), 0L)
+})
+
 test_that("a function has the name that covr has for it", {
   # The last of its names once R is built, and a method by its generic and its classes.
   names <- c("stats\tf\t0 1 2\t4", "stats\tF2\t0 1 2\t4", "stats\tg\t3\t1", "stats\tg2\t3\t1", "stats\th\t4 5\t1")
@@ -258,6 +266,20 @@ test_that("the files are those that the build joins, in each layout that R's sou
   files <- r_code_files(dir)
   expect_setequal(tolower(files$base), c("r/b.r", "r/unix/u.r"))
   expect_identical(files[sort(names(files)) != "base"], list(eda = "funs/line", mva = c("R/dist", "R/system.unix"), tcltk = "R/unix/zzz.R"))
+})
+
+test_that("of the files for one system each, which are in one folder up to 0.65.1, the one for Linux counts, and comes last", {
+  library <- file.path(withr::local_tempdir(), "src/library/base/R")
+  dir.create(library, recursive = TRUE)
+  of <- function(...) {
+    unlink(file.path(library, "*"))
+    file.create(file.path(library, c(...)))
+    r_code_files(dirname(dirname(dirname(dirname(library)))))$base
+  }
+  # So do their Makefiles: all files but system.*, and then system.unix.
+  expect_identical(of("as", "system.unix", "system.win", "windows"), c("R/as", "R/windows", "R/system.unix"))
+  expect_identical(of("as.R", "system.unix.R", "system.win.R", "windows.R"), c("R/as.R", "R/windows.R", "R/system.unix.R"))
+  expect_identical(of("as.R", "system.mac.R", "system.unix.R", "time.R"), c("R/as.R", "R/time.R", "R/system.unix.R"))
 })
 
 test_that("a function that took another name while R was built counts, and the one whose name it took doesn't", {
@@ -286,12 +308,14 @@ test_that("from 1.2.0 on R starts with as much more memory as its counters take"
   expect_error(r_code_memory("x", 1L), "R_NSIZE")
   source_of <- function(release) {
     dir <- withr::local_tempdir(.local_envir = parent.frame())
-    for (f in c("src/main", "src/include", "src/library/eda/R")) dir.create(file.path(dir, f), recursive = TRUE)
+    for (f in c("src/main", "src/include", "src/library/eda/R", "src/library/profile")) dir.create(file.path(dir, f), recursive = TRUE)
     cat("\nFUNTAB R_FunTab[] =\n{\n{\"proc.time\",\tdo_proctime,\t0,\t1,\t0,\tPP_FUNCALL,\t0},\n};\n", file = file.path(dir, "src/main/names.c"))
     cat(text, file = file.path(dir, "src/include/Defn.h"))
     cat("line <- function(x) c(x)\nNROW <- function(x) NULL\n", file = file.path(dir, "src/library/eda/R/line.R"))
+    # What base has from there has no counter, as with covr.
+    cat("### a comment\n.First.sys <- function()\n{\n    f <- function(x) x\n}\nlocal({a <- 1})\n", file = file.path(dir, "src/library/profile/Common.R"))
     counters <- r_code_release(dir, release, "")
-    expect_identical(attr(counters, "defined"), data.frame(package = "eda", name = c("line", "NROW")))
+    expect_identical(attr(counters, "defined"), data.frame(package = c("eda", "eda", "base"), name = c("line", "NROW", ".First.sys")))
     readChar(file.path(dir, "src/include/Defn.h"), 1e4)
   }
   expect_identical(source_of("1.2"), more)

@@ -343,11 +343,12 @@ r_code_files <- function(source_dir) {
       found <- sort(list.files(file.path(dir, folder), pattern), method = "radix")
       if (length(found)) file.path(folder, found)
     }
-    with_ending <- c(here("R", "[.]R$"), here("R/unix", "[.]R$"))
-    if (length(with_ending)) return(with_ending)
-    # Up to 0.50-a4 the folder is funs, and up to 0.61.3 its files have no ending. One of them is for each system.
-    found <- c(here("funs", "^[a-z]"), here("R", "^[a-z]"))
-    found[!grepl("~$|[.](orig|bak)$|/system[.](?!unix$)", found, perl = TRUE)]
+    found <- c(here("R", "[.]R$"), here("R/unix", "[.]R$"))
+    # Up to 0.50-a4 the folder is funs, and up to 0.61.3 its files have no ending.
+    if (!length(found)) found <- grep("~$|[.](orig|bak)$", c(here("funs", "^[a-z]"), here("R", "^[a-z]")), value = TRUE, invert = TRUE)
+    # Up to 0.65.1 one of them is for each system, and the build takes Linux's after all others.
+    for_system <- grepl("^R/system[.]", found)
+    c(found[!for_system], grep("[.]unix([.]R)?$", found[for_system], value = TRUE))
   })
   # The second is for an R without Tcl.
   files <- lapply(files, function(f) f[f != "R/unix/zzzstub.R"])
@@ -369,7 +370,8 @@ r_code_primitive <- function(text, code) {
 }
 
 #' Puts the counters into R's unpacked source and gives them, with the attribute `defined`: a data.frame of every function
-#' that was found, by package and name, also those that get no counter.
+#' that was found, by package and name, also those that get no counter. Some functions of base are from the folder profile,
+#' which is no package to covr.
 r_code_release <- function(source_dir, release, code) {
   write <- function(text, path) writeBin(charToRaw(text), path)
   all <- list()
@@ -384,6 +386,10 @@ r_code_release <- function(source_dir, release, code) {
     all[[p]] <- got$counters
     defined[[p]] <- data.frame(package = rep(p, length(got$defined)), name = got$defined, stringsAsFactors = FALSE)
   }
+  profile <- list.files(file.path(source_dir, "src", "library", "profile"), "^(Common[.]R|Rprofile[.]unix)$", full.names = TRUE)
+  start <- "^([.A-Za-z][.A-Za-z0-9]*) *<- *function.*$"
+  own <- unlist(lapply(profile, function(f) sub(start, "\\1", grep(start, r_code_split(r_code_read(f)), value = TRUE))))
+  defined$profile <- data.frame(package = rep("base", length(own)), name = as.character(own), stringsAsFactors = FALSE)
   names_c <- file.path(source_dir, "src", "main", "names.c")
   write(r_code_primitive(r_code_read(names_c), code), names_c)
   # Before that scripts/earliest_r_source.pl gives R all the memory it can take.
@@ -491,15 +497,16 @@ r_code_labels <- function(counters, there) {
 }
 
 #' Where the code with counters and the code that R has once it is built differ, one row per function, with its lines:
-#' `gone`, functions that are gone by then, whose lines are in no count, and `new`, functions that were not found in the
-#' source and so have no counter. Functions that only hand on to a method have no lines to count.
+#' `gone`, functions that are gone by then, whose lines are in no count, and `new`, functions of R without any counter. Those
+#' of `defined` that have none in the source either are left out of this, as covr doesn't count them. Functions that only
+#' hand on to a method have no lines to count.
 r_code_differences <- function(counters, gone, lines_of, there, defined) {
   name <- paste(counters$package, counters$functions, sep = "\t")
   lost <- unique(name[gone])
   lost <- data.frame(package = sub("\t.*$", "", lost), name = sub("^[^\t]*\t", "", lost), what = rep("gone", length(lost)),
                      lines = vapply(lost, function(n) lines_of(name == n & gone), 1L), stringsAsFactors = FALSE)
-  # Packages without any counter have no code that could be missed here.
-  new <- there[there$size > 0L & lengths(there$ids) == 0L & !paste(there$package, there$name) %in% paste(defined$package, defined$name), ]
+  not_counted <- setdiff(paste(defined$package, defined$name, sep = "\t"), name)
+  new <- there[there$size > 0L & lengths(there$ids) == 0L & !paste(there$package, there$name, sep = "\t") %in% not_counted, ]
   out <- rbind(lost, data.frame(package = new$package, name = new$name, what = rep("new", nrow(new)), lines = new$size, stringsAsFactors = FALSE))
   rownames(out) <- NULL
   out
