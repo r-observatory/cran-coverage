@@ -6,9 +6,13 @@ perl <- function(script, ...) {
   list(status = c(attr(log, "status"), 0L)[1], log = as.character(log))
 }
 
+# The memory that R starts with, which every release before 1.2.0 gets more of.
+memory <- c("#define\tR_NSIZE\t\t200000L\t\t/* number of cons cells */", "#define\tR_VSIZE\t\t2000000L\t/* vector heap size in bytes */")
+
 #' R's source cut down to `files`, which maps each path to its lines, in a new folder.
 source_of <- function(files, envir = parent.frame()) {
   root <- withr::local_tempdir(.local_envir = envir)
+  if (!"src/include/Defn.h" %in% names(files)) files[["src/include/Defn.h"]] <- memory
   for (f in names(files)) {
     dir.create(dirname(file.path(root, f)), recursive = TRUE, showWarnings = FALSE)
     writeLines(files[[f]], file.path(root, f), useBytes = TRUE)
@@ -23,14 +27,14 @@ pasted <- "#define F77_QSYMBOL(x)\t#x ## \"_\""
 names_and_strings <- c(pasted, "#define SHLIB_EXT \".\" ## SHLIBEXT")
 keyword <- "    $maybe_is_data_set_doc = 1 if($text =~ \"\\\\keyword\\{datasets\\}\");"
 
-test_that("R 0.49 gets its two changes, each on the line that was there, and keeps its own fault", {
+test_that("R 0.49 gets its changes, each on the line that was there, and keeps its own fault", {
   # Its PostScript device doesn't start, as it stops at the first character without a code in its font files. R 0.50 has 1 here.
   metrics <- "\tif(nchar < 0) return 0;"
   root <- source_of(list("src/unix/system.c" = fpu, "src/include/Platform.h.in" = pasted, "src/unix/PostScript.c" = metrics))
   got <- perl("earliest_r_source.pl", "0.49", root)
   expect_identical(got$status, 0L, info = got$log)
-  expect_match(got$log, "^src/(unix/system.c|include/Platform.h.in)\t")
-  expect_length(got$log, 2L)
+  expect_match(got$log, "^src/(unix/system.c|include/Platform.h.in|include/Defn.h)\t")
+  expect_length(got$log, 3L)
   expect_identical(lines_of(root, "src/unix/system.c")[c(2, 4)],
                    c("\t{ fpu_control_t cw = _FPU_IEEE; _FPU_SETCW(cw); }", "\t{ fpu_control_t cw = _FPU_DEFAULT; _FPU_SETCW(cw); }"))
   expect_length(lines_of(root, "src/unix/system.c"), length(fpu))
@@ -52,6 +56,22 @@ test_that("a release whose source isn't as expected stops, and no file is change
   refused("0.49", c(files[1], list("src/include/Platform.h.in" = rep(pasted, 2))), "'#x ## \"_\"' 2 times, not 1")
 })
 
+test_that("before 1.2.0, when its memory didn't grow, R has enough for all it runs, and later its own", {
+  for (release in c("0.50-a4", "1.1.1")) {
+    files <- if (release == "1.1.1") list("src/include/config.h.in" = names_and_strings) else list("src/unix/system.c" = fpu, "src/include/Platform.h.in" = pasted)
+    root <- source_of(files)
+    got <- perl("earliest_r_source.pl", release, root)
+    expect_identical(got$status, 0L, info = got$log)
+    expect_match(got$log, "^src/include/Defn.h\tR has 10 million cells and 500 MB", all = FALSE)
+    expect_identical(lines_of(root, "src/include/Defn.h"), sub("2000000L", "500000000L", sub("200000L", "10000000L", memory)))
+  }
+  root <- source_of(list())
+  expect_identical(perl("earliest_r_source.pl", "1.3", root), list(status = 0L, log = character()))
+  expect_identical(lines_of(root, "src/include/Defn.h"), memory)
+  root <- source_of(list("src/include/config.h.in" = names_and_strings, "src/include/Defn.h" = memory[1]))
+  expect_match(perl("earliest_r_source.pl", "1.1.1", root)$log, "R_VSIZE.* 0 times, not 1", all = FALSE)
+})
+
 test_that("the file that lists the help pages is read by the Perl of 2007 on as by the one before", {
   root <- source_of(list("share/perl/R/Rdtools.pm" = keyword))
   got <- perl("earliest_r_source.pl", "1.4.1", root)
@@ -63,12 +83,13 @@ test_that("the file that lists the help pages is read by the Perl of 2007 on as 
 })
 
 test_that("a change is made in the releases that need it, and in no other", {
-  # Each release's whole list, from a look at all 89 sources: where the text is, and whether it is compiled.
+  # Each release's whole list, from a look at all 89 sources: where the text is, and whether it is compiled. Without the
+  # memory, which has its own test.
   changed <- function(release, files) {
     root <- source_of(files)
     got <- perl("earliest_r_source.pl", release, root)
     expect_identical(got$status, 0L, info = paste(release, got$log))
-    sub("\t.*$", "", got$log)
+    sub("\t.*$", "", grep("\tR has 10 million cells", got$log, value = TRUE, invert = TRUE))
   }
   expect_identical(changed("0.64.1", list("src/include/Platform.h.in" = names_and_strings, "src/main/dotcode.c" = dll)),
                    c("src/include/Platform.h.in", "src/main/dotcode.c"))
