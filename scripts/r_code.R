@@ -348,7 +348,7 @@ r_code_primitive <- function(text, code) {
   new <- sub(entry, "\\1.COUNT\\2COUNT\\30\\41\\5", line, perl = TRUE)
   text <- paste0(substr(text, 1L, table), code, substring(text, table + 1L))
   text <- sub(line, paste0(new, line), text, fixed = TRUE)
-  paste0("#include <sys/mman.h>\n#include <sys/types.h>\n#include <fcntl.h>\n#include <unistd.h>\n", text)
+  paste0("#include <sys/mman.h>\n#include <sys/types.h>\n#include <fcntl.h>\n#include <sys/stat.h>\n", text)
 }
 
 #' Puts the counters into R's unpacked source and gives them.
