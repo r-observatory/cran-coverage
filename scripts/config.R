@@ -88,7 +88,7 @@ BASE_R_PACKAGES <- c("base", "compiler", "datasets", "graphics", "grDevices", "g
 # platform code. Compiled code elsewhere outside a package folder belongs to no package.
 BASE_R_CORE_DIRS <- c("src/main", "src/nmath", "src/appl", "src/unix")
 
-# The earliest releases of R, measured from their compiled code alone by scripts/earliest_r.sh and scripts/earliest_r.R.
+# The earliest releases of R, which scripts/earliest_r.sh, scripts/r_code.R and scripts/earliest_r.R measure without covr.
 # Named as R's own list of releases names them (r-hub's API), which has no .0 at the end up to 1.4. That list lacks
 # 0.60.1, which CRAN has. CRAN has no source of a release before 0.49.
 EARLIEST_R_RELEASES <- c(
@@ -107,14 +107,26 @@ EARLIEST_R_BASE_IMAGE <- "debian/eol@sha256:3edc0f79ae379a67d37dc007daa3e45ebf3b
 EARLIEST_R_IMAGE_SHA256 <- "e29af8a0c4d3b028518c6bf79370f7b3da3baf97f58c7369a7da464ec79074b6"
 # R 3.0.0 is measured the same way too, as a check against its published figures. Its rows are never published.
 EARLIEST_R_CHECK <- "3.0.0"
+# From this release on the compiled code isn't measured again: its published figures stay, and what they were made of is
+# taken from the internal release. Before it R has a fixed memory, and gets more of it than in the first run.
+EARLIEST_R_KEPT <- "1.2.0"
 # Packages that came with these releases and that R no longer has. Their code went into stats in R 1.9.0, but for lqs,
-# which went to MASS.
-EARLIEST_R_GONE <- c("ctest", "eda", "lqs", "modreg", "mva", "nls", "ts")
+# which went to MASS, and mle, which became stats4.
+EARLIEST_R_GONE <- c("ctest", "eda", "lqs", "mle", "modreg", "mva", "nls", "stepfun", "ts")
 # Folders that hold what is in BASE_R_CORE_DIRS now: src/applc in 0.49, src/appl.c from 0.50 to 0.61.3, src/math up to
 # 0.61.3, and src/graphics up to 0.62.4.
 EARLIEST_R_CORE_DIRS <- c("src/math", "src/applc", "src/appl.c", "src/graphics")
-# Packages of which neither R's examples nor R's tests run a line in these releases, and why. Any other package like that
-# stops a run, as its code may only have failed to load.
+# Packages of which neither R's examples nor R's tests run a line in these releases, and why: of their compiled code, or of
+# their R code. Any other package like that stops a run, as its code may only have failed to load.
 EARLIEST_R_NOT_RUN <- data.frame(
-  package = c("mva", "eda"), first = c("0.49", "0.49"), last = c("0.61.3", "0.50-a1"),
-  why = "up to 0.61.3 R runs the examples of base's help pages alone, and none of them uses it", stringsAsFactors = FALSE)
+  code = c("compiled", "compiled", "R", "R", "R", rep("R", 7)),
+  package = c("mva", "eda", "mva", "eda", "stepfun", "ctest", "lqs", "mle", "modreg", "mva", "nls", "stepfun"),
+  first = c("0.49", "0.49", "0.49", "0.49", "0.60", rep("1.9.0", 7)),
+  last = c("0.61.3", "0.50-a1", "0.61.3", "0.50-a1", "0.62", rep("1.9.1", 7)),
+  why = c(rep("up to 0.62.4 R runs the examples of base's help pages alone, and none of them uses it", 5),
+          rep("it is empty but for a few lines that say where its code went", 7)), stringsAsFactors = FALSE)
+# Functions that are in the source and that a package drops or replaces while R is built, so that covr doesn't count them
+# either. Any other ones with more than a hundredth of a package's lines stop a run.
+EARLIEST_R_ONLY_IN_SOURCE <- list(
+  methods = c(".addBasicGeneric", ".classEnv", ".extendsForS3", ".ff", ".isPrototype", ".mergeClassDefSlots", ".methodPackageSlots", ".addToMetaTable",
+              ".onLoad", "...onLoad", ".requirePackage", "classGeneratorFunction", "makeGeneric", "newClassRepresentation", "possibleExtends"))
