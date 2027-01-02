@@ -1,0 +1,166 @@
+# The R code of R before 3.0.0, counted by covr's rules in R's own source text (scripts/r_code.R).
+
+#' A file's text with its counters, and the counters.
+marked <- function(text, package = "stats", release = "2.15.3") {
+  counters <- r_code_counters(text, "R/f.R", package, release)
+  list(text = r_code_mark(text, counters), counters = counters)
+}
+#' The values of `calls`, run in the text `text`, where a counter does what scripts/r_code_counter.c does, and how often
+#' each counter was called. The counter is a function here, as the C code is part of the old R alone.
+ran <- function(text, calls, n = 0L) {
+  seen <- new.env()
+  seen$counts <- integer(n)
+  env <- new.env(parent = globalenv())
+  env$.COUNT <- function(i) {
+    seen$counts[i + 1] <- seen$counts[i + 1] + 1L
+    NULL
+  }
+  eval(parse(text = text), env)
+  values <- lapply(calls, function(call) withVisible(eval(parse(text = call)[[1]], env)))
+  list(values = values, counts = seen$counts)
+}
+#' The same calls give the same values, visible or not, with and without counters.
+expect_same_values <- function(text, calls, ...) {
+  m <- marked(text, ...)
+  after <- ran(m$text, calls, nrow(m$counters))
+  expect_identical(after$values, ran(text, calls)$values)
+  invisible(c(m, after))
+}
+
+test_that("a statement and the parts of an if or a loop get a counter, in the same line", {
+  text <- paste("f <- function(x, n = if (TRUE) 1 else 2) {", "    y <- x + n", "    if (y > 2)", "        y <- 0 # back", "    else y",
+                "    for (i in 1:2) y <- y + i", "    while (y < 9) { y <- y + 1 }", "    y", "}", "", sep = "\n")
+  m <- expect_same_values(text, c("f(1)", "f(5)"))
+  expect_identical(strsplit(m$text, "\n")[[1]], c(
+    "f <- function(x, n = if (TRUE) 1 else 2) {",
+    "    .COUNT(0); y <- x + n",
+    "    if ({.COUNT(1); y > 2})",
+    "        {.COUNT(2); y <- 0} # back",
+    "    else {.COUNT(3); y}",
+    "    for (i in {.COUNT(4); 1:2}) {.COUNT(5); y <- y + i}",
+    "    while ({.COUNT(6); y < 9}) { .COUNT(7); y <- y + 1 }",
+    "    .COUNT(8); y",
+    "}"))
+  expect_identical(m$counters$first_line, c(2L, 3L, 4L, 5L, 6L, 6L, 7L, 7L, 8L))
+  expect_identical(m$counts[c(1, 3, 4, 6, 9)], c(2L, 1L, 1L, 4L, 2L))
+})
+
+test_that("a function without braces is counted as a whole, and its branches by themselves", {
+  m <- expect_same_values("f <- function(x) x + 1\ng <- function(x)\n    if(x) 'a' else invisible('b')\n", c("f(1)", "g(TRUE)", "g(FALSE)"))
+  expect_identical(m$text, "f <- function(x) {.COUNT(0); x + 1}\ng <- function(x)\n    {.COUNT(1); if({.COUNT(2); x}) {.COUNT(3); 'a'} else {.COUNT(4); invisible('b')}}\n")
+  # covr gives the whole function for its place, and the counter goes before its body.
+  expect_identical(unlist(m$counters[2, c("first_line", "first_byte", "last_line", "last_byte", "from_line", "from_byte")], use.names = FALSE), c(2L, 6L, 3L, 33L, 3L, 5L))
+  expect_identical(m$counts, c(1L, 2L, 2L, 1L, 1L))
+})
+
+test_that("an if on a line with a tab is counted as covr does it: as one statement", {
+  m <- expect_same_values("f <- function(x) {\n\tif (x) 1 else 2\n\tx\n}\n", c("f(TRUE)", "f(FALSE)"))
+  expect_identical(m$text, "f <- function(x) {\n\t.COUNT(0); if (x) 1 else 2\n\t.COUNT(1); x\n}\n")
+  # The if is found here, and its branches are behind tabs.
+  m <- expect_same_values("f <- function(x) {\n    if (x)\n\t1\n    else if (!x)\n  \t  2\n    else 3\n}\n", c("f(TRUE)", "f(FALSE)"))
+  expect_identical(m$text, "f <- function(x) {\n    if ({.COUNT(0); x})\n\t{.COUNT(1); 1}\n    else if ({.COUNT(2); !x})\n  \t  {.COUNT(3); 2}\n    else {.COUNT(4); 3}\n}\n")
+  expect_identical(m$counters$first_byte, c(9L, 9L, 14L, 11L, 10L))
+})
+
+test_that("switch() keeps its values, the ones that fall through and the one without a name", {
+  text <- "f <- function(x, ...) switch(x, a =, b = 1, c = { 2 }, if (x == 'd') 3 else stop('no ', x))\ng <- function(x) switch(x, a = 1)\n"
+  m <- expect_same_values(text, c("f('a')", "f('b')", "f('c')", "f('d')", "g('z')", "try(f('e'), silent = TRUE)[1]"))
+  expect_match(m$text, "switch({.COUNT(1); x}, a =, b = {.COUNT(2); 1}, c = { .COUNT(3); 2 }", fixed = TRUE)
+})
+
+test_that("what looks at its own call, arguments and exit gives the same with counters", {
+  text <- paste("f <- function(x, type = c('one', 'two')) {", "    type <- match.arg(type)", "    on.exit(cat(''))",
+                "    if (missing(x)) return(sys.call())", "    if (nargs() > 1) type else substitute(x)", "}",
+                "fib <- function(n) if (n < 2) n else Recall(n - 1) + Recall(n - 2)",
+                "h <- function(x) UseMethod('h')", "h.default <- function(x) invisible(x)",
+                "h.odd <- function(x) { class(x) <- NULL; NextMethod() }", sep = "\n")
+  expect_same_values(text, c("f()", "f(a + b)", "f(1, 'two')", "fib(7)", "h(1)", "h(structure(2, class = 'odd'))"))
+})
+
+test_that("code over several lines inside a pair of brackets still is one expression", {
+  text <- paste("f <- function(a, b) {", "    if (a", "        && b", "        ) 'both' else 'no'", "}", "g <- function(a) sum(1, if (a) 2", "    else 3)", sep = "\n")
+  m <- expect_same_values(text, c("f(TRUE, TRUE)", "f(TRUE, FALSE)", "g(TRUE)", "g(FALSE)"))
+  expect_match(m$text, "if ({.COUNT(0); (a\n        && b)}\n", fixed = TRUE)
+})
+
+test_that("the lines stay, whatever is in a comment or a text", {
+  text <- "# if (a) b\nf <- function(x) {\n\t# \xe9t\xe9 'open\n\tif (x == \"\\.a_b # no\") '\xfc' else `a b`(x)   # {\n\n}"
+  m <- marked(text)
+  expect_identical(charToRaw(m$text), charToRaw(
+    "# if (a) b\nf <- function(x) {\n\t# \xe9t\xe9 'open\n\t.COUNT(0); if (x == \"\\.a_b # no\") '\xfc' else `a b`(x)   # {\n\n}"))
+})
+
+test_that("up to 1.7.1 an underscore assigns, and later it is part of a name", {
+  text <- "f <- function(x) {\n  y_x+1; if(y > 2) y _ 0 # a_b\n  y\n}\n"
+  m <- marked(text, release = "1.0")
+  expect_identical(m$text, "f <- function(x) {\n  .COUNT(0); y_x+1; if({.COUNT(1); y > 2}) {.COUNT(2); y _ 0} # a_b\n  .COUNT(3); y\n}\n")
+  expect_identical(marked("f <- function(a_b) a_b\n")$text, "f <- function(a_b) {.COUNT(0); a_b}\n")
+  expect_error(marked(text), "R/f.R")
+})
+
+test_that("two comparisons in a row, which R once allowed, are read, and stay in the text", {
+  text <- "f <- function(x, n) {\n  if (all(0 <= x <= n)) x; n\n}\n"
+  m <- r_code_package(list("R/f.R" = text), "base", "1.0")
+  expect_identical(m$text[["R/f.R"]], "f <- function(x, n) {\n  if ({.COUNT(0); all(0 <= x <= n)}) {.COUNT(1); x}; .COUNT(2); n\n}\n")
+  expect_error(marked("f <- function(x) {\n  x )\n}\n"), "R/f.R of R 2.15.3 can't be read")
+})
+
+test_that("the functions are those that covr counts", {
+  counted <- function(text, package = "stats") nrow(r_code_counters(text, "R/f.R", package, "2.15.3"))
+  # Without code of its own, or looked at by R's tests.
+  expect_identical(counted("f <- function(x) UseMethod('f')\ng <- function(x) { UseMethod('g') }\nh <- function() NULL\npbinom <- function(q) q\n"), 0L)
+  # Made by a call.
+  expect_identical(counted("f <- local({ a <- 1; h <- function() a; function() a })\n"), 1L)
+  expect_identical(counted("f <- if (.Platform$OS.type == 'windows') function() a else { function() b }\n"), 1L)
+  expect_identical(counted("f <- if (here) function() a else function() b\n"), 2L)
+  expect_identical(counted("f <- structure(function(x) x, class = 'selfStart', initial = function(y) y)\n"), 1L)
+  expect_identical(counted("if (TRUE) {\n  f <- function(x) x\n}\n"), 1L)
+  expect_identical(counted("setMethod('show', 'mle', function(object) { 1; 2 })\n"), 2L)
+  # base's are found by their names alone.
+  expect_identical(counted("f <- local({ function() a })\nassign('g', function() a)\nh <- k <- function() a\n", "base"), 1L)
+  # Not code of a function.
+  expect_identical(counted("x <- if (a) 1 else 2\nl <- list(f = function() a)\n"), 0L)
+})
+
+test_that("only the last function of a name is counted", {
+  files <- list("R/a.R" = "f <- function() a\ng <- function() b\n", "R/b.R" = "f <- function() { a; b }\n")
+  m <- r_code_package(files, "stats", "2.15.3")
+  expect_identical(paste(m$counters$file, m$counters$functions), c("R/a.R g", "R/b.R f", "R/b.R f"))
+  expect_identical(m$counters$id, 0:2)
+  expect_identical(m$text[["R/b.R"]], "f <- function() { .COUNT(1); a; .COUNT(2); b }\n")
+})
+
+test_that("a file whose code is another one with its counters stops the run", {
+  text <- "f <- function(x, y = c(1, 2), ...) {\n    z <- x[1, ]\n    if (y) z else NULL\n    function(a, b = { 1 }) if (a\n  && b) NULL\n}\n"
+  m <- marked(text)
+  m$counters$id <- seq_len(nrow(m$counters)) - 1L
+  expect_no_error(r_code_check(text, m$text, m$counters, "R/f.R", "2.15.3"))
+  for (wrong in c(sub("x[1, ]", "x[2, ]", m$text, fixed = TRUE), sub("}\n$", "}\n\n", m$text), sub("if (", "if ((", m$text, fixed = TRUE),
+                  sub(".COUNT(0); ", ".COUNT(0); .COUNT(0) + 1; ", m$text, fixed = TRUE))) {
+    expect_error(r_code_check(text, wrong, m$counters, "R/f.R", "2.15.3"), "R/f.R")
+  }
+})
+
+test_that("lines are counted as covr counts them", {
+  text <- paste("f <- function(x) {", "    # a comment", "    y <- c(x,", "           1)", "    if (x > 1) stop('a') else 2", "    for (i in 1) {", "        y", "    }",
+                "}", "g <- function() f(1)", sep = "\n")
+  counters <- r_code_counters(text, "R/f.R", "stats", "2.15.3")
+  counts <- as.integer(!grepl("stop|function\\(\\) f", vapply(seq_len(nrow(counters)), function(i) substring(strsplit(text, "\n")[[1]][counters$first_line[i]],
+    counters$first_byte[i], counters$last_byte[i]), "")))
+  lines <- r_code_lines(counters, counts, c("R/f.R" = text))
+  cov <- covr::code_coverage(text, "f(1)")
+  theirs <- stats::aggregate(value ~ line, covr::tally_coverage(cov), min)
+  expect_identical(lines$line, as.integer(theirs$line))
+  expect_identical(lines$run, theirs$value > 0)
+  expect_identical(lines$line, c(3L, 4L, 5L, 6L, 7L, 10L))
+  expect_identical(lines$run, c(TRUE, TRUE, FALSE, TRUE, TRUE, FALSE))
+})
+
+test_that("the counter goes into the table of R's own functions, once", {
+  old <- "#include \"Defn.h\"\nFUNTAB R_FunTab[] =\n{\n{\"proc.time\",\tdo_proctime,\t0,\t1,\t0,\tPP_FUNCALL,\t0},\n};\n"
+  new <- r_code_primitive(old, "static int x;\n")
+  expect_match(new, "{\".COUNT\",\tdo_COUNT,\t0,\t0,\t1,\tPP_FUNCALL,\t0},\n{\"proc.time\"", fixed = TRUE)
+  expect_match(new, "static int x;\nFUNTAB R_FunTab[] =", fixed = TRUE)
+  expect_match(new, "^#include <sys/mman.h>")
+  expect_error(r_code_primitive("FUNTAB R_FunTab[] =\n", "static int x;\n"), "proc.time")
+})
