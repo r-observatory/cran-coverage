@@ -140,9 +140,9 @@ test_that("the limits of a job's steps together are less than the job's, so that
   expect_identical(measure$steps[[grep("step packages", run)]]$`if`, "matrix.part == 'R code'")
 })
 
-test_that("a run keeps to its own branch: only what publish was asked for writes to the release", {
+test_that("only the publish job writes to the release, when it was asked for and on main", {
   w <- workflow()
-  expect_match(w$jobs$publish$`if`, "inputs.publish", fixed = TRUE)
+  expect_match(w$jobs$publish$`if`, "inputs.publish && github.ref == 'refs/heads/main'", fixed = TRUE)
   writes <- vapply(w$jobs, function(j) any(grepl("gh release (upload|delete|edit|create)|publish_db|upload_bundles", unlist(lapply(j$steps, `[[`, "run")))), NA)
   expect_identical(names(which(writes)), "publish")
 })

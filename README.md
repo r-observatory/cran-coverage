@@ -507,11 +507,12 @@ gh workflow run earliest-r.yml -f from_run=<run id> -f publish=true -f accept_ch
 
 From 1.2.0 on any change of these figures has to be given by name.
 
-A run is published only when it is one of this workflow on `main` that ended well and
-measured R 3.0.0 too, so add it to single releases: `-f releases="1.0 3.0.0"`. Publishing
-also stops when the shard would then hold releases measured in two images, when it has
-rows of a newer run for a release of this one, and when this run lacks a package that
-the shard has for that release. A release that the run didn't measure keeps its rows.
+Only runs on `main` publish. What they publish is from a run of this workflow on `main`
+that ended well and measured R 3.0.0 too, so add it to single releases:
+`-f releases="1.0 3.0.0"`. Publishing also stops when the shard would then hold releases
+measured in two images, when it has rows of a newer run for a release of this one, and
+when this run lacks a package that the shard has for that release. A release that the run
+didn't measure keeps its rows.
 
 Like that of `base-r.yml`, the `publish` job waits for any `update.yml` run, and a newer
 one queued behind it can cancel the wait. Then give the last line again. It sends only

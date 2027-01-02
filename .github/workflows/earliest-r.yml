@@ -385,7 +385,7 @@ jobs:
   publish:
     needs: collect
     if: >-
-      !cancelled() && inputs.publish
+      !cancelled() && inputs.publish && github.ref == 'refs/heads/main'
       && (needs.collect.result == 'success' || (inputs.from_run != '' && needs.collect.result == 'skipped'))
     permissions:
       contents: write
