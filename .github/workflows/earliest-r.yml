@@ -1,9 +1,10 @@
 name: Coverage of the earliest releases of R
-# Measures the compiled code of R 0.49 to 2.15.3, which covr can't: each release
-# is built with gcov in a Debian of 2009, runs its own examples and its own
-# tests, and gcov counts. By hand only, as these releases no longer change. All
-# of them share one shard on the internal release, which update.yml's merge folds
-# in after CRAN's. See "The earliest releases of R" in README.md.
+# Measures R 0.49 to 2.15.3, which covr can't: each release is built in a Debian
+# of 2009 and runs its own examples and its own tests, once with gcov, which
+# counts the compiled code, and once with covr's counters in the source of R's
+# own R code. By hand only, as these releases no longer change. All of them share
+# one shard on the internal release, which update.yml's merge folds in after
+# CRAN's. See "The earliest releases of R" in README.md.
 on:
   workflow_dispatch:
     inputs:
@@ -17,6 +18,10 @@ on:
         default: false
       from_run:
         description: "Measure nothing, and publish the results of this earlier run of this workflow, one that ended well."
+        type: string
+        default: ""
+      accept_changes:
+        description: "With publish: what published shares of compiled code may become, e.g. \"0.90=39.1 1.0:examples=61.8\", by tests where nothing is said. The run's summary has the words."
         type: string
         default: ""
       build_image:
@@ -39,6 +44,7 @@ jobs:
     outputs:
       jobs: ${{ steps.plan.outputs.jobs }}
       releases: ${{ steps.plan.outputs.releases }}
+      kept: ${{ steps.plan.outputs.kept }}
       base_image: ${{ steps.plan.outputs.base_image }}
       image_sha256: ${{ steps.plan.outputs.image_sha256 }}
     defaults:
@@ -63,7 +69,9 @@ jobs:
             if (Sys.getenv("BUILD_IMAGE") == "false" && !nzchar(EARLIEST_R_IMAGE_SHA256)) {
               stop("no image has been kept yet: run this with build_image", call. = FALSE)
             }
-            writeLines(c(paste0("jobs=", earliest_r_jobs(releases)), paste("releases", paste(releases, collapse = " "), sep = "="),
+            compiled <- earliest_r_compiled(releases, new_image = Sys.getenv("BUILD_IMAGE") == "true")
+            writeLines(c(paste0("jobs=", earliest_r_jobs(releases, compiled)), paste0("releases=", paste(releases, collapse = " ")),
+                         paste0("kept=", paste(setdiff(releases, compiled), collapse = " ")),
                          paste0("base_image=", EARLIEST_R_BASE_IMAGE), paste0("image_sha256=", EARLIEST_R_IMAGE_SHA256)))
           ' | tee -a "$GITHUB_OUTPUT"
 
@@ -112,13 +120,15 @@ jobs:
           retention-days: 90
           if-no-files-found: error
 
+  # One job for a release's compiled code and one for its R code: R is built for each of them, once with gcov and once with
+  # the counters, so that the two don't change each other's figures.
   measure:
-    name: R ${{ matrix.release }}
+    name: R ${{ matrix.release }}, ${{ matrix.part }}
     needs: [plan, image]
     if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.image.result == 'success' || (needs.image.result == 'skipped' && !inputs.build_image)) }}
     runs-on: ubuntu-latest
     # The steps' own limits are below this together, so that a slow one meets its own first and the logs are kept.
-    timeout-minutes: 330
+    timeout-minutes: 350
     strategy:
       fail-fast: false
       max-parallel: 13
@@ -127,6 +137,9 @@ jobs:
     env:
       R_VERSION: ${{ matrix.release }}
       ARCHIVE: ${{ matrix.archive }}
+      R_CODE: ${{ matrix.part == 'R code' && '1' || '' }}
+      KEPT_AS: earliest-r-${{ matrix.part == 'R code' && 'code' || 'raw' }}-${{ matrix.release }}
+      TODAY: rocker/r2u:noble@sha256:cba79a1ae43bc489581624a88d70944e33038b7997c6d58776fc41073c275360
       IMAGE_SHA256: ${{ needs.image.outputs.sha256 || needs.plan.outputs.image_sha256 }}
       GH_REPO: ${{ github.repository }}
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -172,41 +185,78 @@ jobs:
             sha256sum next.tar.gz | sed 's|next.tar.gz|R-0/R-0.62.1.tgz|' | tee -a work/source.txt
           fi
           cp scripts/earliest_r*.sh scripts/earliest_r*.pl work/scripts/
+      - name: Today's R with covr
+        if: matrix.part == 'R code'
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          docker run -d --name today -v "$PWD:/repo" -w /repo -e PACKAGE_SOURCE -e PPM_SNAPSHOT "$TODAY" sleep 1000000
+          docker exec today bash -c '
+            apt-get update -qq || true
+            apt-get install -y --no-install-recommends libcurl4-openssl-dev libssl-dev > /dev/null
+            Rscript -e "source(\"scripts/config.R\"); source(\"scripts/coverage.R\"); use_ppm_source(); install.packages(\"covr\", quiet = TRUE); print(packageVersion(\"covr\"))"'
+      # By the coverage objects that base-r.yml's run of that release kept.
+      - name: What covr counted of R 3.0.0's R code
+        if: matrix.part == 'R code' && matrix.release == '3.0.0'
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          SHARD_INDEX=earliest-r
+          source scripts/leg_release.sh
+          with_retries 3 30 gh release download "$INTERNAL_TAG" --pattern "base-r-raw-$R_VERSION.tar.gz" --dir . --clobber
+          mkdir -p by-covr
+          tar -xzf "base-r-raw-$R_VERSION.tar.gz" -C by-covr
+          docker exec today Rscript scripts/r_code_run.R by-covr "$R_VERSION" work by-covr
+          rm -r by-covr "base-r-raw-$R_VERSION.tar.gz"
+      - name: Counters in the source of R's own R code
+        if: matrix.part == 'R code'
+        timeout-minutes: 10
+        run: docker exec today Rscript scripts/r_code_run.R mark "$R_VERSION" work
       # Some of these releases read memory that they never set. Without random addresses each run reads the same there.
       - name: Start Debian 5, without a network
         run: |
           set -euo pipefail
           sudo sysctl -w kernel.randomize_va_space=0
-          docker run -d --name old --network none -v "$PWD/work:/w" -e R_VERSION -e IMAGE_SHA256 earliest-r sleep 1000000
+          docker run -d --name old --network none -v "$PWD/work:/w" -e R_VERSION -e IMAGE_SHA256 -e R_CODE earliest-r sleep 1000000
           docker exec -d old Xvfb :99 -screen 0 1280x1024x24
           echo "step=docker exec old bash /w/scripts/earliest_r.sh" >> "$GITHUB_ENV"
-      - name: Build R with gcov
-        timeout-minutes: 80
+      - name: Build R
+        timeout-minutes: 65
         run: $step build
       - name: R's examples
-        timeout-minutes: 70
+        timeout-minutes: 65
         run: $step examples
       - name: R's tests
-        timeout-minutes: 120
+        timeout-minutes: 75
         run: $step tests
       - name: The checks of R's recommended packages
         timeout-minutes: 45
         run: $step recommended
-      - name: The release's results as one file
+      # Not for the compiled code: its published figures are without them, from 2.0.0 on.
+      - name: The checks of R's own packages
+        if: matrix.part == 'R code'
+        timeout-minutes: 45
+        run: $step packages
+      - name: Lines of R code, and which of them ran
+        if: matrix.part == 'R code'
+        timeout-minutes: 10
+        run: docker exec today Rscript scripts/r_code_run.R count "$R_VERSION" work
+      - name: The results as one file
         run: |
           set -euo pipefail
           sudo chown -R "$(id -u)" work/out
           cp work/files.txt work/source.txt work/out/
           cd work/out
-          { echo "### R $R_VERSION"; echo; echo "| Step | Minutes | Exit code |"; echo "|---|---:|---:|"
+          { echo "### R $R_VERSION, ${{ matrix.part }}"; echo; echo "| Step | Minutes | Exit code |"; echo "|---|---:|---:|"
             awk '{printf "| %s | %.1f | %s |\n", $1, $2 / 60, $3}' steps.tsv; } >> "$GITHUB_STEP_SUMMARY"
-          tar -czf "../earliest-r-raw-$R_VERSION.tar.gz" facts.tsv steps.tsv files.txt source.txt gcov-*.txt.gz
+          if [ -n "$R_CODE" ]; then files=(source.txt names.tsv counts-* *.tsv.gz); else files=(files.txt source.txt gcov-*.txt.gz); fi
+          tar -czf "../$KEPT_AS.tar.gz" $(ls facts.tsv steps.tsv packages.tsv differences.tsv by-covr.tsv 2> /dev/null) "${files[@]}"
           ls -l ..
       - name: Keep them
         uses: actions/upload-artifact@v7
         with:
-          name: earliest-r-raw-${{ matrix.release }}
-          path: work/earliest-r-raw-${{ matrix.release }}.tar.gz
+          name: ${{ env.KEPT_AS }}
+          path: work/${{ env.KEPT_AS }}.tar.gz
           compression-level: 0
           retention-days: 90
           if-no-files-found: error
@@ -215,7 +265,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: earliest-r-logs-${{ matrix.release }}
+          name: logs-${{ env.KEPT_AS }}
           path: work/out/
           retention-days: 14
           if-no-files-found: ignore
@@ -232,6 +282,7 @@ jobs:
       GH_REPO: ${{ github.repository }}
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       RELEASES: ${{ needs.plan.outputs.releases }}
+      KEPT: ${{ needs.plan.outputs.kept }}
     defaults:
       run:
         shell: bash
@@ -254,20 +305,40 @@ jobs:
         with:
           pattern: earliest-r-raw-*
           merge-multiple: true
-          path: out
+          path: parts
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: earliest-r-code-*
+          merge-multiple: true
+          path: parts
+      # Where the published figures of the compiled code stay, what they were made of is on the internal release.
+      - name: What the internal release has of the compiled code
+        run: |
+          set -euo pipefail
+          SHARD_INDEX=earliest-r
+          source scripts/leg_release.sh
+          mkdir -p parts
+          has=$(with_retries 3 30 gh release view "$INTERNAL_TAG" --json assets | jq -r '.assets[].name')
+          get=()
+          for r in $KEPT; do
+            if grep -qxF "earliest-r-raw-$r.tar.gz" <<<"$has"; then get+=(--pattern "earliest-r-raw-$r.tar.gz"); fi
+          done
+          if [ ${#get[@]} -gt 0 ]; then with_retries 3 30 gh release download "$INTERNAL_TAG" "${get[@]}" --dir parts --clobber; fi
+          if grep -qxF "$SHARD_ASSET" <<<"$has"; then with_retries 3 30 gh release download "$INTERNAL_TAG" --pattern "$SHARD_ASSET" --dir . --clobber; fi
       - name: The rows of every release, and what must not be published
         run: |
           set -euo pipefail
           Rscript -e '
             for (s in c("config.R", "export.R", "base_r.R", "earliest_r.R")) source(file.path("scripts", s))
             releases <- strsplit(Sys.getenv("RELEASES"), " ", fixed = TRUE)[[1]]
-            writeLines(earliest_r_collect(releases, raw = "out", out = "out", run = Sys.getenv("GITHUB_RUN_ID")), "out/faults.txt")'
+            writeLines(earliest_r_collect(releases, parts = "parts", out = "out", run = Sys.getenv("GITHUB_RUN_ID")), "out/faults.txt")'
           table=(out/earliest-r.db)
+          if [ -e cran-coverage-shard-earliest-r.db ]; then table+=(was=cran-coverage-shard-earliest-r.db); fi
           if [ -e out/check-3.0.0.db ]; then
             SHARD_INDEX=base-r-3.0.0
             source scripts/leg_release.sh
             with_retries 3 30 gh release download "$INTERNAL_TAG" --pattern "$SHARD_ASSET" --dir . --clobber
-            table+=(out/check-3.0.0.db "$SHARD_ASSET")
+            table+=(check=out/check-3.0.0.db "published=$SHARD_ASSET")
           fi
           if [ ! -e out/earliest-r.db ]; then
             echo "no row of any of the releases" >> out/faults.txt
@@ -314,7 +385,7 @@ jobs:
   publish:
     needs: collect
     if: >-
-      !cancelled() && inputs.publish
+      !cancelled() && inputs.publish && github.ref == 'refs/heads/main'
       && (needs.collect.result == 'success' || (inputs.from_run != '' && needs.collect.result == 'skipped'))
     permissions:
       contents: write
@@ -329,6 +400,7 @@ jobs:
       GH_REPO: ${{ github.repository }}
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       MEASURED_BY: ${{ inputs.from_run || github.run_id }}
+      ACCEPTED: ${{ inputs.accept_changes }}
     defaults:
       run:
         shell: bash
@@ -355,10 +427,8 @@ jobs:
           if [[ "$MEASURED_BY" =~ ^[0-9]+$ ]]; then
             run=$(gh api "repos/$GH_REPO/actions/runs/$MEASURED_BY" --jq '[.path, .head_repository.full_name, .head_branch, .status, .conclusion] | join(" ")')
           fi
-          # The first run that was published is from the branch that this workflow was written in.
           case "$run" in
             ".github/workflows/earliest-r.yml $GH_REPO main completed success") ;;
-            ".github/workflows/earliest-r.yml $GH_REPO earliest-r-on-b completed success") ;;
             *) echo "run $MEASURED_BY can't be published: it must be one of this workflow, from this repository's main branch, that ended well. It is: ${run:-no number of a run}" >&2
                exit 1 ;;
           esac
@@ -371,7 +441,8 @@ jobs:
       # The image first, if the run built it, then what the rows were made of, one file per release, and the shard last.
       # So no row is there without them. Only what the release doesn't have yet is sent, since gh deletes an old file
       # before it uploads the new one: a run that breaks off can be published again. The shard is taken from the release
-      # anew, as it may have changed while this job waited. The step ends before the job does, so those after it can run.
+      # anew, as it may have changed while this job waited, and what it has of compiled code changes only for the releases
+      # that were named. The step ends before the job does, so those after it can run.
       - name: Put the image, the releases' results and the shard on the internal release
         timeout-minutes: 60
         run: |
@@ -408,7 +479,8 @@ jobs:
           fi
           releases=$(Rscript -e '
             for (s in c("config.R", "export.R", "earliest_r.R")) source(file.path("scripts", s))
-            writeLines(earliest_r_merge("out/earliest-r.db", "out/cran-coverage.db"))')
+            accepted <- strsplit(trimws(Sys.getenv("ACCEPTED")), "[[:space:],]+")[[1]]
+            writeLines(earliest_r_merge("out/earliest-r.db", "out/cran-coverage.db", accepted))')
           for r in $releases; do mv "out/earliest-r-raw-$r.tar.gz" raw/; done
           if [ "$PRIOR_ROWS" -eq 0 ]; then
             others=$(jq -r '.assets[].name | select(test("^earliest-r-raw-.*[.]tar[.]gz$"))' <<<"$release" | { grep -vxF "$(ls raw)" || true; } | xargs)
@@ -418,7 +490,9 @@ jobs:
           fi
           published=cran-coverage-shard-base-r-3.0.0.db
           with_retries 3 30 gh release download "$INTERNAL_TAG" --pattern "$published" --dir . --clobber
-          if ! Rscript scripts/compare_earliest_r.R out/cran-coverage.db out/check-3.0.0.db "$published" needed > out/earliest-r-summary.md; then
+          table=(out/cran-coverage.db check=out/check-3.0.0.db "published=$published" needed)
+          if [ -e out/as-released ]; then table+=(was=out/as-released); fi
+          if ! Rscript scripts/compare_earliest_r.R "${table[@]}" > out/earliest-r-summary.md; then
             stop "nothing is published, for the reason above"
           fi
 
@@ -488,7 +562,7 @@ jobs:
               "    gh run download $GITHUB_RUN_ID -n earliest-r-shard-unsent-attempt-$GITHUB_RUN_ATTEMPT -D unsent" \
               "    gh release upload $INTERNAL_TAG unsent/$shard --clobber" ""
           else
-            again="gh workflow run earliest-r.yml -f from_run=$MEASURED_BY -f publish=true"
+            again="gh workflow run earliest-r.yml -f from_run=$MEASURED_BY -f publish=true${ACCEPTED:+ -f accept_changes=\"$ACCEPTED\"}"
             if [ "$MEASURED_BY" = "$GITHUB_RUN_ID" ]; then again="gh run rerun $GITHUB_RUN_ID --failed"; fi
             say "This run did not lose $shard. Another file of these releases can be missing from $INTERNAL_TAG. When the fault is mended, this sends what it lacks:" "" \
               "    $again" ""

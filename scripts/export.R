@@ -18,18 +18,20 @@
 }
 
 # The columns of coverage_summary that only R's own packages have a value in: how much of their
-# compiled code R's examples ran, and how many help pages were run one by one. A shard or a public
-# database from before them has none, and a shard of CRAN packages never fills them.
-R_COMPILED_COLUMNS <- c(
+# compiled code R's examples ran, how many help pages were run one by one, and how much of their R
+# code R's examples ran. A shard or a public database from before them has none, and a shard of CRAN
+# packages never fills them.
+R_OWN_COLUMNS <- c(
   compiled_examples_covered = "INTEGER", compiled_examples_pct = "REAL",
   compiled_either_covered = "INTEGER", compiled_either_pct = "REAL",
-  example_pages = "INTEGER", example_pages_ok = "INTEGER")
+  example_pages = "INTEGER", example_pages_ok = "INTEGER",
+  lines_examples_covered = "INTEGER", lines_either_covered = "INTEGER")
 
-#' Give coverage_summary those of R_COMPILED_COLUMNS that it lacks, empty in the rows it has.
-add_r_compiled_columns <- function(con) {
-  lacking <- setdiff(names(R_COMPILED_COLUMNS), DBI::dbListFields(con, "coverage_summary"))
+#' Give coverage_summary those of R_OWN_COLUMNS that it lacks, empty in the rows it has.
+add_r_own_columns <- function(con) {
+  lacking <- setdiff(names(R_OWN_COLUMNS), DBI::dbListFields(con, "coverage_summary"))
   for (col in lacking) {
-    DBI::dbExecute(con, sprintf("ALTER TABLE coverage_summary ADD COLUMN %s %s", col, R_COMPILED_COLUMNS[[col]]))
+    DBI::dbExecute(con, sprintf("ALTER TABLE coverage_summary ADD COLUMN %s %s", col, R_OWN_COLUMNS[[col]]))
   }
 }
 
@@ -39,7 +41,7 @@ add_r_compiled_columns <- function(con) {
 #' schemas and are created here if absent. coverage_summary is created
 #' lazily by upsert_coverage the first time data is written, since its
 #' schema is schema-flexible (grown via ALTER TABLE as new metric columns
-#' appear). One that is there gets the columns of R_COMPILED_COLUMNS.
+#' appear). One that is there gets the columns of R_OWN_COLUMNS.
 #'
 #' @param path File path for the SQLite database.
 #' @return An open DBI connection. The caller is responsible for calling
@@ -52,7 +54,7 @@ open_db <- function(path) {
   DBI::dbExecute(con, "CREATE TABLE IF NOT EXISTS coverage_function (
     package TEXT, version TEXT, file TEXT, label TEXT,
     lines_total INTEGER, lines_covered INTEGER, coverage_pct REAL)")
-  if ("coverage_summary" %in% DBI::dbListTables(con)) add_r_compiled_columns(con)
+  if ("coverage_summary" %in% DBI::dbListTables(con)) add_r_own_columns(con)
   con
 }
 
@@ -138,7 +140,7 @@ summary_row_count <- function(path) {
 #' coverage_summary: if summary_df contains columns not yet present in the
 #' table, ALTER TABLE ... ADD COLUMN is issued for each before the append.
 #' If the table does not exist yet, it is created from summary_df
-#' (schema-flexible), with the columns of R_COMPILED_COLUMNS, and indexed on
+#' (schema-flexible), with the columns of R_OWN_COLUMNS, and indexed on
 #' (package, version).
 #'
 #' file_df and func_df are upserted the same way (delete matching
@@ -160,7 +162,7 @@ upsert_coverage <- function(con, summary_df, file_df, func_df) {
     DBI::dbWriteTable(con, "coverage_summary", sw)
     DBI::dbExecute(con, "CREATE UNIQUE INDEX idx_cov_pkg_ver
                          ON coverage_summary(package, version)")
-    add_r_compiled_columns(con)
+    add_r_own_columns(con)
   } else {
     existing <- DBI::dbListFields(con, "coverage_summary")
     for (col in setdiff(names(sw), existing)) {

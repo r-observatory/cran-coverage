@@ -61,7 +61,9 @@ earliest_step <- function(job, name, env = character(), out = list(), release = 
        '  "run download") mkdir -p "$7"; cp "$ROOT/artifacts/$5/"* "$7/"; exit ;;', 'esac',
        'command=$2; shift 3', 'case "$command" in',
        '  view) assets "{name: \\$n, size: \\$s}" ;;',
-       '  download) cp "$ROOT/release/$2" "$4/" ;;',
+       '  download) files=()',
+       '      while [ "$1" = --pattern ]; do files+=("$ROOT/release/$2"); shift 2; done',
+       '      cp "${files[@]}" "$2/" ;;',
        '  upload) for f in "$@"; do',
        '      if [ "$f" = --clobber ]; then continue; fi',
        '      rm -f "$ROOT/release/${f##*/}"',
@@ -100,9 +102,10 @@ test_that("the plan has a job for each release asked for, with its file, and ref
   }
   got <- plan("0.49 1.0")
   expect_identical(got$status, 0L, info = got$log)
-  expect_identical(got$output[1:2], c('jobs=[{"release":"0.49","archive":"R-0/R-0.49.tgz"},{"release":"1.0","archive":"R-1/R-1.0.0.tgz"}]',
-                                      "releases=0.49 1.0"))
-  expect_match(got$output[3], "^base_image=debian/eol@sha256:[0-9a-f]{64}$")
+  both <- function(release, archive) sprintf('{"release":"%s","archive":"%s","part":"%s"}', release, archive, c("compiled code", "R code"))
+  expect_identical(got$output[1:3], c(sprintf("jobs=[%s]", paste(c(both("0.49", "R-0/R-0.49.tgz"), both("1.0", "R-1/R-1.0.0.tgz")), collapse = ",")),
+                                      "releases=0.49 1.0", "kept="))
+  expect_match(got$output[4], "^base_image=debian/eol@sha256:[0-9a-f]{64}$")
   expect_length(strsplit(sub("^releases=", "", plan("")$output[2]), " ")[[1]], 90L)
   # What is to be published needs the check.
   expect_identical(plan("1.0", publish = "true")$output[2], "releases=1.0 3.0.0")
@@ -113,37 +116,98 @@ test_that("the plan has a job for each release asked for, with its file, and ref
   none <- plan("1.0", build = "false", config = 'EARLIEST_R_IMAGE_SHA256 <- ""')
   expect_false(none$status == 0L)
   expect_match(none$log, "run this with build_image", all = FALSE)
-  expect_identical(plan("1.0", build = "false", config = 'EARLIEST_R_IMAGE_SHA256 <- "abc"')$output[4], "image_sha256=abc")
+  expect_identical(plan("1.0", build = "false", config = 'EARLIEST_R_IMAGE_SHA256 <- "abc"')$output[5], "image_sha256=abc")
+  # From 1.2.0 on the published counts of the compiled code stay, unless there is a new image.
+  later <- plan("1.0 2.15.3", build = "false", config = 'EARLIEST_R_IMAGE_SHA256 <- "abc"')
+  expect_identical(later$output[1:3], c(sprintf("jobs=[%s]", paste(c(both("1.0", "R-1/R-1.0.0.tgz"), both("2.15.3", "R-2/R-2.15.3.tar.gz")[2]), collapse = ",")),
+                                        "releases=1.0 2.15.3", "kept=2.15.3"))
+  expect_identical(plan("2.15.3 1.0")$output[3], "kept=")
 })
 
-collect <- function(releases, out, ...) {
-  earliest_step("collect", "The rows of every release, and what must not be published", c(RELEASES = releases), out, ...)
+test_that("the limits of a job's steps together are less than the job's, so that one cut short says which", {
+  measure <- workflow()$jobs$measure
+  limits <- unlist(lapply(measure$steps, `[[`, "timeout-minutes"))
+  expect_length(limits, 9L)
+  expect_lt(sum(limits), measure$`timeout-minutes`)
+  # What runs in the release's own R has a limit, each of them.
+  run <- vapply(measure$steps, function(s) c(s$run, "")[1], "")
+  limited <- vapply(measure$steps, function(s) !is.null(s$`timeout-minutes`), NA)
+  expect_true(all(limited[grepl("^[$]step|docker exec today", run)]))
+  # covr's counts of 3.0.0 are of the source as it was, so they come before the counters are put into it.
+  expect_lt(grep("r_code_run.R by-covr", run), grep("r_code_run.R mark", run))
+  expect_lt(grep("r_code_run.R mark", run), grep("^[$]step build", run))
+  # The compiled code's published figures are without the checks of R's own packages.
+  expect_identical(measure$steps[[grep("step packages", run)]]$`if`, "matrix.part == 'R code'")
+})
+
+test_that("only the publish job writes to the release, when it was asked for and on main", {
+  w <- workflow()
+  expect_match(w$jobs$publish$`if`, "inputs.publish && github.ref == 'refs/heads/main'", fixed = TRUE)
+  writes <- vapply(w$jobs, function(j) any(grepl("gh release (upload|delete|edit|create)|publish_db|upload_bundles", unlist(lapply(j$steps, `[[`, "run")))), NA)
+  expect_identical(names(which(writes)), "publish")
+})
+
+#' The collection's two steps: what the internal release has, then the rows. `parts` are the files of the run's jobs.
+collect <- function(releases, parts, release = list(), kept = "", ..., envir = parent.frame()) {
+  env <- c(RELEASES = releases, KEPT = kept)
+  got <- earliest_step("collect", "What the internal release has of the compiled code", env, c(parts, list(nothing = "")), release, ..., envir = envir)
+  stopifnot(got$status == 0L)
+  file.remove(file.path(got$root, "out", "nothing"))
+  for (f in list.files(file.path(got$root, "out"), full.names = TRUE)) file.rename(f, file.path(got$root, "parts", basename(f)))
+  earliest_step("collect", "The rows of every release, and what must not be published", env, after = got)
+}
+#' The files of a run's two jobs for each of `releases`, or for those of `only_code` of the job for its R code alone.
+jobs_kept <- function(releases, only_code = character(), ..., envir = parent.frame()) {
+  dir <- withr::local_tempdir(.local_envir = envir)
+  for (r in c(releases, only_code)) earliest_r_parts(r, dir, ...)
+  file.remove(file.path(dir, sprintf("earliest-r-raw-%s.tar.gz", only_code)))
+  as.list(stats::setNames(list.files(dir, full.names = TRUE), list.files(dir)))
 }
 
 test_that("the collection keeps the rows and the table, and fails for a release that isn't there", {
-  raw <- list("earliest-r-raw-1.3.1.tar.gz" = earliest_r_raw("1.3.1"), "earliest-r-raw-1.3.tar.gz" = earliest_r_raw("1.3"))
-  got <- collect("1.3 1.3.1", raw)
+  parts <- jobs_kept(c("1.1", "1.1.1"))
+  got <- collect("1.1 1.1.1", parts)
   expect_identical(got$status, 0L, info = got$log)
-  expect_setequal(got$out, c(names(raw), "earliest-r.db", "earliest-r-summary.md"))
-  expect_true("# The compiled code of R before 3.0.0" %in% got$summary)
-  got <- collect("1.3 1.3.1 1.4", raw)
+  expect_setequal(got$out, c("earliest-r-raw-1.1.tar.gz", "earliest-r-raw-1.1.1.tar.gz", "earliest-r.db", "earliest-r-summary.md"))
+  expect_true("# R before 3.0.0" %in% got$summary)
+  got <- collect("1.0 1.1 1.1.1", parts)
   expect_identical(got$status, 1L)
-  expect_true("::error::R 1.4: it was not measured to its end; its job's log says why" %in% got$log)
+  expect_true("::error::R 1.0: its compiled code was not measured to its end; its job's log says why" %in% got$log)
+  expect_true("::error::R 1.0: its R code was not measured to its end; its job's log says why" %in% got$log)
   expect_true("## Not to be published" %in% got$summary)
   expect_true("earliest-r.db" %in% got$out)
 })
 
+test_that("the collection takes the published counts of compiled code from the release, and compares with its shard", {
+  there <- list("earliest-r-raw-2.0.0.tar.gz" = earliest_r_raw("2.0.0"),
+                "cran-coverage-shard-earliest-r.db" = earliest_r_run_db(c("1.1", "2.0.0"), function(d) transform(d, compiled_lines_covered = 25L), code = FALSE))
+  parts <- jobs_kept("1.1", only_code = "2.0.0")
+  got <- collect("1.1 2.0.0", parts, there, kept = "2.0.0")
+  expect_identical(got$status, 0L, info = got$log)
+  expect_setequal(earliest_r_versions(file.path(got$root, "out", "earliest-r.db")), c("1.1", "2.0.0"))
+  # 30 of 40 lines instead of 25 by the tests: to be accepted by name, and said at the top.
+  expect_true("## To accept before they are published" %in% got$summary)
+  expect_match(got$summary, 'accept_changes="1.1', all = FALSE)
+  got <- collect("1.1 2.0.0", parts, there[2], kept = "2.0.0")
+  expect_identical(got$status, 1L)
+  expect_true("::error::R 2.0.0: the internal release has no results of its compiled code" %in% got$log)
+})
+
 test_that("the collection fails when R 3.0.0 measured this way is far from its published figures", {
-  raw <- list("earliest-r-raw-1.3.1.tar.gz" = earliest_r_raw("1.3.1"), "earliest-r-raw-3.0.0.tar.gz" = earliest_r_raw("3.0.0"))
+  by_covr <- function(tests = 30L) list(by_covr = data.frame(package = "base", lines_total = 40L, examples_covered = 20L, tests_covered = tests, either_covered = 30L))
   here <- environment()
   shard <- function(run) {
     list("cran-coverage-shard-base-r-3.0.0.db" = earliest_r_run_db("3.0.0", function(d) transform(d, compiled_lines_covered = run), here))
   }
-  got <- collect("1.3.1 3.0.0", raw, shard(30L))
+  both <- function(...) c(jobs_kept("1.1.1", envir = here), jobs_kept("3.0.0", code = by_covr(...), envir = here))
+  got <- collect("1.1.1 3.0.0", both(), shard(30L))
   expect_identical(got$status, 0L, info = got$log)
-  got <- collect("1.3.1 3.0.0", raw, shard(28L))
+  got <- collect("1.1.1 3.0.0", both(), shard(28L))
   expect_identical(got$status, 1L)
   expect_match(got$log, "::error::.*R 3.0.0 measured this way is more than 1.5 points from its published figures: tests [+]5.0", all = FALSE)
+  got <- collect("1.1.1 3.0.0", both(tests = 29L), shard(30L))
+  expect_identical(got$status, 1L)
+  expect_match(got$log, "::error::.*R 3.0.0's R code measured this way is too far from covr's figures: All packages by tests [+]2.5, base by tests [+]2.5", all = FALSE)
 })
 
 .put_step <- "Put the image, the releases' results and the shard on the internal release"
@@ -153,11 +217,18 @@ test_that("the collection fails when R 3.0.0 measured this way is far from its p
 .shard <- "cran-coverage-shard-earliest-r.db"
 .shard_3 <- "cran-coverage-shard-base-r-3.0.0.db"
 # R 3.0.0's own shard is on the release too.
+check_db <- function(envir = parent.frame()) {
+  path <- earliest_r_run_db("3.0.0", envir = envir)
+  con <- DBI::dbConnect(RSQLite::SQLite(), path)
+  on.exit(DBI::dbDisconnect(con))
+  DBI::dbWriteTable(con, "by_covr", data.frame(package = "base", lines_total = 40L, examples_covered = 20L, tests_covered = 30L, either_covered = 30L))
+  path
+}
 publish <- function(..., release = list(), published = function(d) d, envir = parent.frame()) {
   earliest_step("publish", .put_step, ..., release = c(stats::setNames(list(earliest_r_run_db("3.0.0", published, envir)), .shard_3), release), envir = envir)
 }
 measured_run <- function(releases, envir = parent.frame(), ...) {
-  c(list("earliest-r.db" = earliest_r_run_db(releases, envir = envir, ...), "check-3.0.0.db" = earliest_r_run_db("3.0.0", envir = envir)),
+  c(list("earliest-r.db" = earliest_r_run_db(releases, envir = envir, ...), "check-3.0.0.db" = check_db(envir = envir)),
     stats::setNames(as.list(paste("raw of", releases)), sprintf("earliest-r-raw-%s.tar.gz", releases)))
 }
 image <- list("earliest-r-image" = list("earliest-r-image.tar.zst" = "an image", "earliest-r-image-packages.txt" = "gcc 4.3.2"))
@@ -222,6 +293,30 @@ test_that("nothing is published without R 3.0.0 measured the same way, and compa
           published = function(d) transform(d, compiled_examples_covered = NA_integer_, compiled_either_covered = NA_integer_))
 })
 
+test_that("published figures of compiled code change only as far as was accepted", {
+  there <- stats::setNames(list(earliest_r_run_db(c("1.0", "1.1.1", "2.0.0"), function(d) transform(d, compiled_lines_covered = 25L), code = FALSE)), .shard)
+  run <- measured_run(c("1.0", "1.1.1"))
+  for (accepted in c("", "1.0=75")) {
+    got <- publish(c(ACCEPTED = accepted), out = run, config = its_sum, release = there)
+    expect_identical(got$status, 1L)
+    expect_match(got$log, "would change published figures of compiled code: .*R 1.1.1 [(]tests from 62.5 to 75.0[)]", all = FALSE)
+    expect_length(got$uploads, 0L)
+  }
+  got <- publish(c(ACCEPTED = "1.0=75, 1.1.1=75"), out = run, config = its_sum, release = there)
+  expect_identical(got$status, 0L, info = got$log)
+  expect_identical(got$versions, c("1.0", "1.1.1", "2.0.0"))
+  # A name that is no release is a slip of the hand.
+  got <- publish(c(ACCEPTED = "1.0=75 9.9=75"), out = run, config = its_sum, release = there)
+  expect_match(got$log, "no release to accept changes of: 9.9", all = FALSE)
+  # So is a name alone, and another share than the run has.
+  expect_match(publish(c(ACCEPTED = "1.0 1.1.1"), out = run, config = its_sum, release = there)$log, 'accept_changes has "1.0 1.1.1"', all = FALSE)
+  expect_match(publish(c(ACCEPTED = "1.0=70 1.1.1=75"), out = run, config = its_sum, release = there)$log, "and not the 70.0 that were accepted", all = FALSE)
+  # What is to be typed to go on has them too.
+  got <- publish(c(ACCEPTED = "1.0=75 1.1.1=75"), out = run, config = its_sum, release = there, break_upload = "raw/")
+  expect_true('    gh workflow run earliest-r.yml -f from_run=7 -f publish=true -f accept_changes="1.0=75 1.1.1=75"' %in%
+                earliest_step("publish", .say_step, c(ACCEPTED = "1.0=75 1.1.1=75"), after = got)$summary)
+})
+
 test_that("an earlier run is published only when it is one of this workflow, from here, that ended well", {
   from <- function(...) {
     run <- utils::modifyList(list(path = ".github/workflows/earliest-r.yml", head_repository = list(full_name = "a/b"), head_branch = "main",
@@ -229,8 +324,7 @@ test_that("an earlier run is published only when it is one of this workflow, fro
     earliest_step("publish", .from_step, run = jsonlite::toJSON(run, auto_unbox = TRUE))
   }
   expect_identical(from()$status, 0L)
-  expect_identical(from(head_branch = "earliest-r-on-b")$status, 0L)
-  for (other in list(list(path = ".github/workflows/base-r.yml"), list(head_repository = list(full_name = "c/b")), list(head_branch = "more"),
+  for (other in list(list(path = ".github/workflows/base-r.yml"), list(head_repository = list(full_name = "c/b")), list(head_branch = "r-code-before-3"),
                      list(conclusion = "failure"), list(status = "in_progress", conclusion = NA))) {
     got <- do.call(from, other)
     expect_identical(got$status, 1L, info = names(other)[1])
