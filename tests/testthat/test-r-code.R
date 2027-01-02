@@ -189,8 +189,10 @@ counted <- function(release = "2.15.3", names = c("stats\tf\t0 1 2\t4", "stats\t
   numbers <- list(start = rep(0, 6), examples = c(1, 256, 0, 0, 2, 0), tests = c(1, 1, 1, 0, 0, 0), recommended = c(1, 1, 1, 1, 0, 0), packages = c(1, 1, 1, 1, 0, 3))
   for (run in runs) writeBin(as.raw(unlist(lapply(numbers[[run]], function(n) c(n %% 256, n %/% 256, rep(0, 6))))), file.path(dir, paste0("counts-", run)))
   writeLines(names, file.path(dir, "names.tsv"))
-  list(dir = dir, counters = package$counters, defined = data.frame(package = "stats", name = package$defined),
-       results = function(...) r_code_results(package$counters, dir, dir, release, data.frame(package = "stats", name = package$defined)))
+  defined <- data.frame(package = "stats", name = package$defined, outside = FALSE)
+  list(dir = dir, counters = package$counters, results = function(outside = character()) {
+    r_code_results(package$counters, dir, dir, release, rbind(defined, data.frame(package = rep("stats", length(outside)), name = outside, outside = rep(TRUE, length(outside)))))
+  })
 }
 
 test_that("a run's counts give lines, packages, files and functions", {
@@ -234,9 +236,15 @@ test_that("a function that is gone once R is built is left out, and one that is 
 })
 
 test_that("a function that has counters in the source and none in the R that was built is said too", {
-  # As when the source has it twice, and the counters are in the one that isn't built.
-  got <- counted(names = c("stats\tf\t0 1 2\t4", "stats\tg\t\t3", "stats\th\t4 5\t1"))$results()
-  expect_identical(got$differences, data.frame(package = "stats", name = "g", what = "new", lines = 3L))
+  # As when the source has it twice, and the counters are in the one that isn't built. covr counts what is built, so their
+  # lines are in no count.
+  x <- counted(names = c("stats\tf\t0 1 2\t4", "stats\tg\t\t3", "stats\th\t4 5\t1"))
+  got <- x$results()
+  expect_identical(got$differences, data.frame(package = "stats", name = "g", what = c("gone", "new"), lines = 2:3))
+  expect_identical(got$functions$label, c("f", "h"))
+  # The one that is built is known when it is from a file that covr doesn't count, as lazyLoad in 2.0.0, which base's loader
+  # script defines too.
+  expect_identical(x$results(outside = "g")$differences$what, "gone")
   # One that became a generic has no code of its own.
   expect_identical(nrow(counted(names = c("stats\tf\t0 1 2\t4", "stats\tg\t\t0", "stats\th\t4 5\t1"))$results()$differences), 0L)
 })
@@ -288,6 +296,9 @@ test_that("a function that took another name while R was built counts, and the o
   # init is a generic now, made by a function that is still there under its own name, .last.
   writeLines(c("methods\tmake\t3\t1", "methods\tinit\t7\t1", "methods\t.last\t7\t1", "methods\tlast\t8\t1", "stats\tonly\t\t0", "stats\tbig\t1e+05 17\t2"), path)
   there <- r_code_there(path)
+  # One that only hands on keeps its counters, and one whose code is another's doesn't.
+  other <- data.frame(package = "stats", id = 1:2, functions = c("only", "made"), stringsAsFactors = FALSE)
+  expect_identical(r_code_gone(other, rbind(there, data.frame(package = "stats", name = "made", ids = I(list(integer())), size = 9L))), c(FALSE, TRUE))
   expect_identical(there$ids[5:6], list(integer(), c(100000L, 17L)))
   expect_identical(r_code_gone(counters, there), c(TRUE, TRUE, FALSE, FALSE, TRUE, FALSE, FALSE, FALSE))
   # Of a package that isn't in the file nothing is known.
@@ -308,14 +319,16 @@ test_that("from 1.2.0 on R starts with as much more memory as its counters take"
   expect_error(r_code_memory("x", 1L), "R_NSIZE")
   source_of <- function(release) {
     dir <- withr::local_tempdir(.local_envir = parent.frame())
-    for (f in c("src/main", "src/include", "src/library/eda/R", "src/library/profile")) dir.create(file.path(dir, f), recursive = TRUE)
+    for (f in c("src/main", "src/include", "src/library/eda/R", "src/library/profile", "src/library/base")) dir.create(file.path(dir, f), recursive = TRUE)
     cat("\nFUNTAB R_FunTab[] =\n{\n{\"proc.time\",\tdo_proctime,\t0,\t1,\t0,\tPP_FUNCALL,\t0},\n};\n", file = file.path(dir, "src/main/names.c"))
     cat(text, file = file.path(dir, "src/include/Defn.h"))
     cat("line <- function(x) c(x)\nNROW <- function(x) NULL\n", file = file.path(dir, "src/library/eda/R/line.R"))
     # What base has from there has no counter, as with covr.
     cat("### a comment\n.First.sys <- function()\n{\n    f <- function(x) x\n}\nlocal({a <- 1})\n", file = file.path(dir, "src/library/profile/Common.R"))
+    cat("lazyLoad <- function(filebase) {\n}\n.Internal(eval(1))\n", file = file.path(dir, "src/library/base/baseloader.R"))
     counters <- r_code_release(dir, release, "")
-    expect_identical(attr(counters, "defined"), data.frame(package = c("eda", "eda", "base"), name = c("line", "NROW", ".First.sys")))
+    expect_identical(attr(counters, "defined"), data.frame(package = c("eda", "eda", "base", "base"), name = c("line", "NROW", ".First.sys", "lazyLoad"),
+                                                           outside = c(FALSE, FALSE, TRUE, TRUE)))
     readChar(file.path(dir, "src/include/Defn.h"), 1e4)
   }
   expect_identical(source_of("1.2"), more)

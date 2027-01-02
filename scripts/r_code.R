@@ -370,8 +370,9 @@ r_code_primitive <- function(text, code) {
 }
 
 #' Puts the counters into R's unpacked source and gives them, with the attribute `defined`: a data.frame of every function
-#' that was found, by package and name, also those that get no counter. Some functions of base are from the folder profile,
-#' which is no package to covr.
+#' that was found, by package and name, also those that get no counter. `outside` says it of functions of base that are in
+#' files which covr doesn't count: those of the folder profile, and base's loader script, whose lazyLoad stays in base in
+#' some releases in place of the one in base's R folder.
 r_code_release <- function(source_dir, release, code) {
   write <- function(text, path) writeBin(charToRaw(text), path)
   all <- list()
@@ -384,12 +385,12 @@ r_code_release <- function(source_dir, release, code) {
     for (i in seq_along(paths)) write(got$text[[i]], paths[i])
     first <- first + nrow(got$counters)
     all[[p]] <- got$counters
-    defined[[p]] <- data.frame(package = rep(p, length(got$defined)), name = got$defined, stringsAsFactors = FALSE)
+    defined[[p]] <- data.frame(package = rep(p, length(got$defined)), name = got$defined, outside = rep(FALSE, length(got$defined)), stringsAsFactors = FALSE)
   }
-  profile <- list.files(file.path(source_dir, "src", "library", "profile"), "^(Common[.]R|Rprofile[.]unix)$", full.names = TRUE)
+  outside <- file.path(source_dir, "src", "library", c("profile/Common.R", "profile/Rprofile.unix", "base/baseloader.R"))
   start <- "^([.A-Za-z][.A-Za-z0-9]*) *<- *function.*$"
-  own <- unlist(lapply(profile, function(f) sub(start, "\\1", grep(start, r_code_split(r_code_read(f)), value = TRUE))))
-  defined$profile <- data.frame(package = rep("base", length(own)), name = as.character(own), stringsAsFactors = FALSE)
+  own <- unlist(lapply(outside[file.exists(outside)], function(f) sub(start, "\\1", grep(start, r_code_split(r_code_read(f)), value = TRUE))))
+  defined$outside <- data.frame(package = rep("base", length(own)), name = as.character(own), outside = rep(TRUE, length(own)), stringsAsFactors = FALSE)
   names_c <- file.path(source_dir, "src", "main", "names.c")
   write(r_code_primitive(r_code_read(names_c), code), names_c)
   # Before that scripts/earliest_r_source.pl gives R all the memory it can take.
@@ -469,7 +470,8 @@ r_code_there <- function(path) {
 
 #' Which counters are in functions that are gone once R is built: covr counts those that are `there` then. The package
 #' methods renames functions while it is built, so that one without its name is still there when its counters are, and the
-#' one whose name it took is gone. Methods and functions in lists have no name to look for, and count as there.
+#' one whose name it took is gone. So is one whose name has code without any counter, which is from another file. Methods and
+#' functions in lists have no name to look for, and count as there.
 r_code_gone <- function(counters, there) {
   names <- paste(there$package, there$name, sep = "\t")
   own <- paste(counters$package, counters$functions, sep = "\t")
@@ -480,7 +482,7 @@ r_code_gone <- function(counters, there) {
     from <- intersect(own[match(there$ids[[i]], counters$id)], renamed)
     if (length(from)) gone <- gone | (own == names[i] & !counters$id %in% there$ids[[i]])
   }
-  gone
+  gone | (own %in% names[there$size > 0L & lengths(there$ids) == 0L] & !own %in% renamed)
 }
 
 #' The name of each counter's function as covr has it: covr names a function that has several names, or another one since R
@@ -498,14 +500,15 @@ r_code_labels <- function(counters, there) {
 
 #' Where the code with counters and the code that R has once it is built differ, one row per function, with its lines:
 #' `gone`, functions that are gone by then, whose lines are in no count, and `new`, functions of R without any counter. Those
-#' of `defined` that have none in the source either are left out of this, as covr doesn't count them. Functions that only
-#' hand on to a method have no lines to count.
+#' of `defined` that have none in the source either, or are from `outside` the files that covr counts, are left out of this.
+#' Functions that only hand on to a method have no lines to count.
 r_code_differences <- function(counters, gone, lines_of, there, defined) {
   name <- paste(counters$package, counters$functions, sep = "\t")
   lost <- unique(name[gone])
   lost <- data.frame(package = sub("\t.*$", "", lost), name = sub("^[^\t]*\t", "", lost), what = rep("gone", length(lost)),
                      lines = vapply(lost, function(n) lines_of(name == n & gone), 1L), stringsAsFactors = FALSE)
-  not_counted <- setdiff(paste(defined$package, defined$name, sep = "\t"), name)
+  known <- paste(defined$package, defined$name, sep = "\t")
+  not_counted <- c(setdiff(known, name), known[defined$outside])
   new <- there[there$size > 0L & lengths(there$ids) == 0L & !paste(there$package, there$name, sep = "\t") %in% not_counted, ]
   out <- rbind(lost, data.frame(package = new$package, name = new$name, what = rep("new", nrow(new)), lines = new$size, stringsAsFactors = FALSE))
   rownames(out) <- NULL
