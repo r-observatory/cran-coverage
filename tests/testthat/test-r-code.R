@@ -221,3 +221,9 @@ test_that("of code for one system only, the branch for Linux counts", {
   expect_identical(of("if(.Platform$GUI == \"AQUA\") {\nf <- function(x)\n  c(x)\n} else {\nf <- function(x)\n  c(x, 2)\n}\n"), 5L)
   expect_identical(of("f <- function(x)\n  c(x)\nif(FALSE)\nf <- function(x)\n  c(x, 2)\n"), 1L)
 })
+
+test_that("R starts with as much more memory as its counters take", {
+  text <- "#ifndef R_NSIZE\n#define\tR_NSIZE\t\t200000L\t\t/* number of cons cells */\n#endif\n#define\tR_VSIZE\t\t2000000L\t/* vector heap size in bytes */\n"
+  expect_identical(r_code_memory(text, 1000L), "#ifndef R_NSIZE\n#define\tR_NSIZE\t\t206000L\t\t/* number of cons cells */\n#endif\n#define\tR_VSIZE\t\t2032000L\t/* vector heap size in bytes */\n")
+  expect_error(r_code_memory("x", 1L), "R_NSIZE")
+})

@@ -366,6 +366,8 @@ r_code_release <- function(source_dir, release, code) {
   }
   names_c <- file.path(source_dir, "src", "main", "names.c")
   write(r_code_primitive(r_code_read(names_c), code), names_c)
+  memory <- file.path(source_dir, "src", "include", "Defn.h")
+  write(r_code_memory(r_code_read(memory), first), memory)
   do.call(rbind, unname(all))
 }
 
@@ -449,4 +451,16 @@ r_code_table <- function(lines, release) {
   row <- function(name, of) sprintf("| %s | %d | %s | %s | %s |", name, sum(of), pct(lines$examples[of]), pct(tests[of]), pct(if (!is.null(tests)) (lines$examples | tests)[of]))
   c(sprintf("### R code of R %s", release), "", "| Package | Lines | Examples | Tests | Either |", "|---|---:|---:|---:|---:|",
     row("all", rep(TRUE, nrow(lines))), vapply(unique(lines$package), function(p) row(p, lines$package == p), "", USE.NAMES = FALSE))
+}
+
+#' Defn.h, with as much more memory for R to start with as `n` counters take: about 6 cells each, and 32 bytes. The memory
+#' of R before 1.2.0 doesn't grow, so that with counters R would clear it more often. That hurts, as some C code of that
+#' time doesn't protect all that it still needs.
+r_code_memory <- function(text, n) {
+  for (more in list(c("R_NSIZE", 6), c("R_VSIZE", 32))) {
+    line <- regmatches(text, regexec(paste0("(#define[ \t]+", more[1], "[ \t]+)([0-9]+)(L)"), text))[[1]]
+    if (length(line) != 4L) stop("Defn.h does not define ", more[1], call. = FALSE)
+    text <- sub(line[1], paste0(line[2], format(as.numeric(line[3]) + n * as.numeric(more[2]), scientific = FALSE), line[4]), text, fixed = TRUE)
+  }
+  text
 }
