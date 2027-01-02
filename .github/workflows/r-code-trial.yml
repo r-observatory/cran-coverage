@@ -59,6 +59,12 @@ jobs:
           curl -fsSL --retry 3 --retry-all-errors -o R.tar.gz "https://cloud.r-project.org/src/base/$ARCHIVE"
           echo "$SOURCE_SHA256  R.tar.gz" | sha256sum -c -
           tar -xzf R.tar.gz -C work/src --strip-components=1
+          # As in earliest-r.yml: R 0.62 came out without the folder tests, and R 0.62.1's files join the examples.
+          if [ "$R_VERSION" = 0.62 ]; then
+            curl -fsSL --retry 3 --retry-all-errors -o next.tar.gz https://cloud.r-project.org/src/base/R-0/R-0.62.1.tgz
+            echo "8ece9796a0a621a8049372ff4b24c8370ca1fe132191a55d437f5adffd3e23d4  next.tar.gz" | sha256sum -c -
+            tar -xzf next.tar.gz -C work/src --strip-components=1 R-0.62.1/tests/Examples
+          fi
           cp scripts/earliest_r*.sh scripts/earliest_r*.pl work/scripts/
       - name: Today's R with covr
         run: |
