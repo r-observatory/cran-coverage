@@ -6,13 +6,19 @@ perl <- function(script, ...) {
   list(status = c(attr(log, "status"), 0L)[1], log = as.character(log))
 }
 
-# The memory that R starts with, which every release before 1.2.0 gets more of.
+# The memory that R starts with, which every release before 1.2.0 gets more of, and the makefiles that give it less for its
+# examples, by the release that has them.
 memory <- c("#define\tR_NSIZE\t\t200000L\t\t/* number of cons cells */", "#define\tR_VSIZE\t\t2000000L\t/* vector heap size in bytes */")
+examples <- list("0.50-a1" = c("Makefile.in" = "\t(R=`pwd`/bin/R; cd etc/Examples-test ; rm -f .RData; $$R -v 4 < All-Ex.R > All-Ex.out)"),
+                 "0.50-a4" = c("etc/Makefile" = "\t(cd Examples-test;rm -f .RData; ../$(R) -v 4 < All-Ex.R)> $@"),
+                 "0.60" = c("etc/Makefile-test-Ex" = "\t$(R) -v 4 -nosave -norestore < All-Ex.R > $@"),
+                 "0.62.1" = c("tests/Examples/Makefile" = "\t$(R) -v 6 < All-Ex.R > $@"))
 
 #' R's source cut down to `files`, which maps each path to its lines, in a new folder.
 source_of <- function(files, envir = parent.frame()) {
   root <- withr::local_tempdir(.local_envir = envir)
   if (!"src/include/Defn.h" %in% names(files)) files[["src/include/Defn.h"]] <- memory
+  files <- utils::modifyList(as.list(unlist(unname(examples))), files)
   for (f in names(files)) {
     dir.create(dirname(file.path(root, f)), recursive = TRUE, showWarnings = FALSE)
     writeLines(files[[f]], file.path(root, f), useBytes = TRUE)
@@ -72,6 +78,32 @@ test_that("before 1.2.0, when its memory didn't grow, R has enough for all it ru
   expect_match(perl("earliest_r_source.pl", "1.1.1", root)$log, "R_VSIZE.* 0 times, not 1", all = FALSE)
 })
 
+test_that("the makefiles of R 0.50 to 0.62.4 don't give its examples less memory than it has", {
+  files <- list("src/unix/system.c" = fpu, "src/include/Platform.h.in" = pasted)
+  has <- function(release, file, now) {
+    root <- source_of(c(files, if (release == "0.50-a1") list("src/main/gram.c" = "extern char *malloc(), *realloc();")))
+    got <- perl("earliest_r_source.pl", release, root)
+    expect_identical(got$status, 0L, info = got$log)
+    expect_identical(grep("keep the 500 MB", got$log, value = TRUE), paste0(file, "\tthe examples keep the 500 MB, in place of the 4 or 6 that this gives them"))
+    expect_identical(lines_of(root, file), now)
+    for (other in setdiff(names(unlist(unname(examples))), file)) expect_match(lines_of(root, other), " -v [46] ")
+  }
+  has("0.50-a1", "Makefile.in", "\t(R=`pwd`/bin/R; cd etc/Examples-test ; rm -f .RData; $$R < All-Ex.R > All-Ex.out)")
+  has("0.50-a4", "etc/Makefile", "\t(cd Examples-test;rm -f .RData; ../$(R) < All-Ex.R)> $@")
+  for (release in c("0.60", "0.60.1", "0.61", "0.61.1")) has(release, "etc/Makefile-test-Ex", "\t$(R) -nosave -norestore < All-Ex.R > $@")
+  # R 0.62 gets this file from 0.62.1.
+  for (release in c("0.62", "0.62.1", "0.62.4")) has(release, "tests/Examples/Makefile", "\t$(R) < All-Ex.R > $@")
+  for (release in c("0.49", "0.63")) {
+    modreg <- list("src/library/modreg/src/ksmooth.c" = rep("long", 2), "src/library/modreg/src/loessc.c" = rep("long", 19))
+    for (f in list(c("qsbart", 7), c("sbart", 12), c("sgram", 11), c("sinerp", 3), c("sslvrg", 9), c("stxwx", 1))) {
+      modreg[[sprintf("src/library/modreg/src/%s.f", f[1])]] <- c("      x = 1", rep("&     + 1", as.integer(f[2])))
+    }
+    got <- perl("earliest_r_source.pl", release, source_of(c(files, modreg)))
+    expect_identical(got$status, 0L, info = got$log)
+    expect_false(any(grepl("keep the 500 MB", got$log)), info = release)
+  }
+})
+
 test_that("the file that lists the help pages is read by the Perl of 2007 on as by the one before", {
   root <- source_of(list("share/perl/R/Rdtools.pm" = keyword))
   got <- perl("earliest_r_source.pl", "1.4.1", root)
@@ -84,12 +116,12 @@ test_that("the file that lists the help pages is read by the Perl of 2007 on as 
 
 test_that("a change is made in the releases that need it, and in no other", {
   # Each release's whole list, from a look at all 89 sources: where the text is, and whether it is compiled. Without the
-  # memory, which has its own test.
+  # memory, which has its own tests.
   changed <- function(release, files) {
     root <- source_of(files)
     got <- perl("earliest_r_source.pl", release, root)
     expect_identical(got$status, 0L, info = paste(release, got$log))
-    sub("\t.*$", "", grep("\tR has 10 million cells", got$log, value = TRUE, invert = TRUE))
+    sub("\t.*$", "", grep("\tR has 10 million cells|keep the 500 MB", got$log, value = TRUE, invert = TRUE))
   }
   expect_identical(changed("0.64.1", list("src/include/Platform.h.in" = names_and_strings, "src/main/dotcode.c" = dll)),
                    c("src/include/Platform.h.in", "src/main/dotcode.c"))

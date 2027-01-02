@@ -433,7 +433,8 @@ How a release is measured:
 - **Memory.** R before 1.2.0 gets a fixed amount of memory when it starts. When that is
   full, R clears it, and its C code of that time can lose an object that it still needs.
   So its examples and tests ended early by chance. These releases now start with so much
-  memory (10 million cells and 500 MB) that they hardly ever clear it.
+  memory (10 million cells and 500 MB) that they hardly ever clear it. The makefiles of
+  0.50 to 0.62.4 gave the examples 4 or 6 MB, and no longer do.
 - **Examples.** R runs all examples of a package in one go, and an error ends it. Then
   each help page of that package is run by itself, and the row says how many there
   were (`example_pages`) and how many ended well (`example_pages_ok`). R 0.49 to

@@ -20,8 +20,9 @@ my $modreg = 'src/library/modreg/src';
 # R before 1.2.0 has a fixed memory, and clears it when it is full. Its C code of that time doesn't protect all that it still
 # needs, so an object is lost at a time that depends on all that ran before, and examples and tests end early by chance.
 # With this much it hardly ever clears its memory. R 1.0.0 takes 20 million cells at most, and its tests ask for twice what
-# it starts with.
+# it starts with. From 0.50 to 0.62.4 the makefiles give the run of the examples 4 or 6 MB, which would undo it there.
 my $memory = 'R has 10 million cells and 500 MB, as its memory does not grow and it loses objects when it clears it';
+my $keeps = 'the examples keep the 500 MB, in place of the 4 or 6 that this gives them';
 my @changes = (
   (map { ['src/unix/system.c', '0.49', '0.63.2', "__setfpucw($_);", "{ fpu_control_t cw = $_; _FPU_SETCW(cw); }", $fpu] }
     '_FPU_IEEE', '_FPU_DEFAULT'),
@@ -33,6 +34,10 @@ my @changes = (
   ['src/include/Defn.h', '1.2', '1.2', '"." ## SHLIB_EXT', '"." SHLIB_EXT', $paste],
   ['src/include/Defn.h', '0.49', '1.1.1', qr/#define[ \t]+R_NSIZE[ \t]+\K\d+/, '10000000', $memory],
   ['src/include/Defn.h', '0.49', '1.1.1', qr/#define[ \t]+R_VSIZE[ \t]+\K\d+/, '500000000', $memory],
+  ['Makefile.in', '0.50-a1', '0.50-a1', '$$R -v 4 <', '$$R <', $keeps],
+  ['etc/Makefile', '0.50-a4', '0.50-a4', '$(R) -v 4 <', '$(R) <', $keeps],
+  ['etc/Makefile-test-Ex', '0.60', '0.61.3', '$(R) -v 4 -nosave', '$(R) -nosave', $keeps],
+  ['tests/Examples/Makefile', '0.62', '0.62.4', '$(R) -v 6 <', '$(R) <', $keeps],
   ['src/main/gram.c', '0.50-a1', '0.50-a1', 'extern char *malloc(), *realloc();', 'extern void *malloc(), *realloc();',
    'the parser that yacc wrote declares malloc() as the system does'],
   ['src/main/bind.c', '0.63.2', '0.63.2', 'EnsureString', 'BindEnsureString',
