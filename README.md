@@ -95,8 +95,9 @@ The keys are what a row stands for; the three `coverage_` tables declare none.
   code R's examples ran, `compiled_either_covered` and `compiled_either_pct` how much
   the examples or the tests ran. All are out of `compiled_lines_total`, as
   `compiled_lines_covered` is, which stays what R's tests ran. `lines_examples_covered`
-  and `lines_either_covered` say the same of the R code, out of `lines_total`. These
-  two, `example_pages` and `example_pages_ok` are for releases before 3.0.0 alone.
+  and `lines_either_covered` say the same of the R code, out of `lines_total`. From 3.0.0
+  on these two are there only for releases for which `compiled-by-examples.yml` has worked
+  them out. `example_pages` and `example_pages_ok` are for releases before 3.0.0 alone.
 - `covr_version` is NULL in the rows of R 0.49 to 2.15.3. covr can't run there, and
   counters in R's source counted the R code by covr's rules (see "The earliest releases
   of R" below).
@@ -309,7 +310,7 @@ can cancel the wait. Then re-run that job alone (`gh run rerun --job <publish jo
 id>`): it takes the shard from the artifact. The figures reach the public database
 with the next `update.yml` run.
 
-### What the examples ran of the compiled code, for releases measured earlier
+### What the examples ran, for releases measured earlier
 
 `compiled_examples_covered`, `compiled_examples_pct`, `compiled_either_covered` and
 `compiled_either_pct` are worked out by `base_r_compiled_by_examples()` in
@@ -325,14 +326,22 @@ measuring again. It is started by hand:
 - `-f releases="4.5.3 4.6.2"` reads only those. Without it, every release with a raw
   file is read.
 
+With `-f code="R code"` the same workflow works out `lines_examples_covered` and
+`lines_either_covered`, which `base-r.yml` leaves empty for every release. It also takes
+the release's source from CRAN, to tell the files of R code apart.
+
 The raw file must give exactly the lines of compiled code, and the lines R's tests ran,
-that the release's shard has. A shard that already has other figures in these columns is
+that the release's shard has. For R code every other figure that is made of it must be
+as the shard has it: lines, expressions and shares, of both kinds of code. A shard that already has other figures in these columns is
 not overwritten. In both cases that release stops, its shard stays as it was, and the
 others go on.
 
 Like that of `base-r.yml`, the `publish` job waits for any `update.yml` run, and a newer
 one queued behind it can cancel the wait. Then re-run that job alone
 (`gh run rerun --job <publish job id>`): it takes the figures from the run's artifacts.
+
+Only these columns are written. If any other column of a row were to change, the shard
+would stay as it was.
 
 The first upload that fails ends the job, since `gh` deletes the old shard before it
 uploads the new one. The run's log and summary then name the shard that may be missing
@@ -395,8 +404,7 @@ these differences:
 - R 0.49 to 0.62 came without tests. Their figures for tests are empty, and they have
   no rows in `coverage_file` and `coverage_function`, which say what tests ran.
 - `lines_examples_covered` and `lines_either_covered` say how much of the R code R's
-  examples ran, and how much the examples or the tests. The later releases have nothing
-  in them.
+  examples ran, and how much the examples or the tests. `base-r.yml` leaves them empty.
 
 How the R code is counted:
 

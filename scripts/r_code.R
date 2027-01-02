@@ -570,11 +570,8 @@ r_code_results <- function(counters, out, kept, release, defined) {
 
 #' The R code of each of R's packages that R's examples, its tests and either ran, as covr counted it: from the coverage
 #' objects that base-r.yml's run of that release kept in `raw_dir`. `source_dir` is R's source.
-r_code_by_covr <- function(raw_dir, source_dir) {
-  lines <- lapply(c(examples = "examples", tests = "tests"), function(run) {
-    cov <- base_r_split(readRDS(file.path(raw_dir, sprintf("coverage-%s.rds", run))), source_dir)$by_package
-    lapply(cov, function(x) if (length(x)) r_code_lines(x))
-  })
+r_code_by_covr <- function(raw_dir, source_dir, kept = base_r_kept(raw_dir, source_dir)) {
+  lines <- lapply(kept, lapply, function(x) if (length(x)) r_code_lines(x))
   packages <- names(Filter(function(x) !is.null(x) && nrow(x), lines$tests))
   do.call(rbind, lapply(packages, function(p) {
     examples <- lines$examples[[p]]

@@ -255,6 +255,12 @@ base_r_split <- function(cov, source_dir = attr(cov, "root")) {
   list(by_package = by_package, unowned = sort(unique(rel[is.na(owner) & nzchar(rel)])))
 }
 
+#' The two coverage objects that a run of base-r.yml kept in `raw_dir`, of R's `examples` and of its `tests`, each split by
+#' package. `source_dir` is R's source.
+base_r_kept <- function(raw_dir, source_dir) {
+  lapply(c(examples = "examples", tests = "tests"), function(run) base_r_split(readRDS(file.path(raw_dir, sprintf("coverage-%s.rds", run))), source_dir)$by_package)
+}
+
 #' How many of a package's lines of compiled code R's examples ran, and how many its examples or its
 #' tests, each also as a share, from its coverage by both. A line that both ran counts once.
 #'

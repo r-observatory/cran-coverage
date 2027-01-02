@@ -1,8 +1,9 @@
-name: Compiled code that R's examples ran
+name: Code that R's examples ran
 # For releases of R that base-r.yml measured before it worked out how much of R's compiled code the
 # examples ran, and how much the examples or the tests: compiled_examples_covered, compiled_examples_pct,
 # compiled_either_covered and compiled_either_pct. They come from what those runs kept on the internal
-# release, so nothing is measured again. Without publish the run only prints them.
+# release, so nothing is measured again. Without publish the run only prints them. Asked for R code, it is
+# the same for lines_examples_covered and lines_either_covered, which base-r.yml doesn't work out.
 # See "Coverage of R's own packages" in README.md.
 on:
   workflow_dispatch:
@@ -11,6 +12,11 @@ on:
         description: "Releases of R with spaces between them, e.g. 4.5.3 4.6.2. Empty: every one whose raw file is on the internal release."
         type: string
         default: ""
+      code:
+        description: "Of which code: R's compiled code, or its R code."
+        type: choice
+        options: [compiled code, R code]
+        default: compiled code
       publish:
         description: "Write the figures into the releases' shards on the internal release. Off, the run only prints them."
         type: boolean
@@ -78,7 +84,7 @@ jobs:
         run: |
           set -euo pipefail
           apt-get update -qq || true
-          apt-get install -y --no-install-recommends gh libcurl4-openssl-dev libssl-dev
+          apt-get install -y --no-install-recommends gh curl libcurl4-openssl-dev libssl-dev
           Rscript -e '
             source("scripts/config.R"); source("scripts/coverage.R")
             use_ppm_source()
@@ -89,6 +95,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE: ${{ matrix.release }}
+          CODE: ${{ inputs.code }}
         run: |
           set -euo pipefail
           SHARD_INDEX=base-r-$RELEASE
@@ -96,7 +103,15 @@ jobs:
           mkdir -p kept out
           with_retries 3 30 gh release download "$INTERNAL_TAG" --pattern "base-r-raw-$RELEASE.tar.gz" --pattern "$SHARD_ASSET" --dir kept --clobber
           tar -xzf "kept/base-r-raw-$RELEASE.tar.gz" -C kept coverage-examples.rds coverage-tests.rds
-          Rscript scripts/compiled_by_examples.R read kept "kept/$SHARD_ASSET" "out/$RELEASE.csv"
+          source=()
+          # The files of R code that R's build joined are told apart by R's source.
+          if [ "$CODE" = "R code" ]; then
+            curl -fsSL --retry 3 -o kept/R.tar.gz "https://cloud.r-project.org/src/base/R-${RELEASE%%.*}/R-$RELEASE.tar.gz"
+            mkdir kept/source
+            tar -xzf kept/R.tar.gz -C kept/source --strip-components=1 "R-$RELEASE/src/library"
+            source=(kept/source)
+          fi
+          Rscript scripts/compiled_by_examples.R read kept "kept/$SHARD_ASSET" "out/$RELEASE.csv" ${source[@]+"${source[@]}"}
       - uses: actions/upload-artifact@v7
         with:
           name: compiled-by-examples-${{ matrix.release }}
@@ -255,6 +270,8 @@ jobs:
           retention-days: 90
       - name: Say what was not written, and what is missing
         if: failure() || cancelled()
+        env:
+          CODE: ${{ inputs.code }}
         run: |
           set -euo pipefail
           say() { printf '%s\n' "$@" | tee -a "$GITHUB_STEP_SUMMARY"; }
@@ -285,5 +302,5 @@ jobs:
           if [ -n "$left" ]; then
             echo "::error::not written back: R$left"
             say "Not written back: R$left. Their shards on $INTERNAL_TAG are as they were. The log of the step that writes says why, unless the job ended before it came to them. To try them again:" "" \
-              "    gh workflow run compiled-by-examples.yml -f publish=true -f releases=\"${left# }\"" ""
+              "    gh workflow run compiled-by-examples.yml -f publish=true -f code=\"$CODE\" -f releases=\"${left# }\"" ""
           fi
