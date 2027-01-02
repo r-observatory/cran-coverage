@@ -530,7 +530,8 @@ gh workflow run earliest-r.yml -f from_run=<run id> -f publish=true -f accept_ch
 This accepts the share by tests of 0.90 if it is now 39.1 %, or within half a point of it,
 and that by examples of 1.0. `either` is the third share. All other shares of these
 releases stay under the same rule. From 1.2.0 on any change of these figures has to be
-accepted like this, also a smaller one.
+accepted like this, also a smaller one. Once one share of such a release is accepted, its
+other two may move by less than 2 points unasked, so look at all three in the summary.
 
 Only runs on `main` publish. What they publish is from a run of this workflow on `main`
 that ended well and measured R 3.0.0 too, so add it to single releases:
