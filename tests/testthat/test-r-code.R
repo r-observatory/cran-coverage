@@ -233,6 +233,9 @@ test_that("a function that is gone once R is built is left out, and one that is 
   got <- counted(names = c("stats\tf\t0 1 2\t4", "stats\th\t4 5\t1", "stats\tmade\t\t7", "stats\tgeneric\t\t0", "stats\tdata\t\t0"))$results()
   expect_identical(got$lines$line, c(2L, 3L, 4L, 1L))
   expect_identical(got$differences, data.frame(package = "stats", name = c("g", "made"), what = c("gone", "new"), lines = c(2L, 7L)))
+  # In 1.5.0 the definition of a class is a function to R. It is no code of a file.
+  got <- counted(names = c("stats\tf\t0 1 2\t4", "stats\tg\t3\t3", "stats\th\t4 5\t1", "stats\t.__C__name\t\t1"))$results()
+  expect_identical(nrow(got$differences), 0L)
 })
 
 test_that("a function that has counters in the source and none in the R that was built is said too", {

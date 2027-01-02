@@ -501,7 +501,8 @@ r_code_labels <- function(counters, there) {
 #' Where the code with counters and the code that R has once it is built differ, one row per function, with its lines:
 #' `gone`, functions that are gone by then, whose lines are in no count, and `new`, functions of R without any counter. Those
 #' of `defined` that have none in the source either, or are from `outside` the files that covr counts, are left out of this.
-#' Functions that only hand on to a method have no lines to count.
+#' Functions that only hand on to a method have no lines to count, and the definitions of classes, which are functions too in
+#' 1.5.0, are no code of a file.
 r_code_differences <- function(counters, gone, lines_of, there, defined) {
   name <- paste(counters$package, counters$functions, sep = "\t")
   lost <- unique(name[gone])
@@ -509,7 +510,7 @@ r_code_differences <- function(counters, gone, lines_of, there, defined) {
                      lines = vapply(lost, function(n) lines_of(name == n & gone), 1L), stringsAsFactors = FALSE)
   known <- paste(defined$package, defined$name, sep = "\t")
   not_counted <- c(setdiff(known, name), known[defined$outside])
-  new <- there[there$size > 0L & lengths(there$ids) == 0L & !paste(there$package, there$name, sep = "\t") %in% not_counted, ]
+  new <- there[there$size > 0L & lengths(there$ids) == 0L & !grepl("^[.]__C__", there$name) & !paste(there$package, there$name, sep = "\t") %in% not_counted, ]
   out <- rbind(lost, data.frame(package = new$package, name = new$name, what = rep("new", nrow(new)), lines = new$size, stringsAsFactors = FALSE))
   rownames(out) <- NULL
   out
