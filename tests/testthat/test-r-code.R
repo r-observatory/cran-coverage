@@ -227,3 +227,16 @@ test_that("R starts with as much more memory as its counters take", {
   expect_identical(r_code_memory(text, 1000L), "#ifndef R_NSIZE\n#define\tR_NSIZE\t\t206000L\t\t/* number of cons cells */\n#endif\n#define\tR_VSIZE\t\t2032000L\t/* vector heap size in bytes */\n")
   expect_error(r_code_memory("x", 1L), "R_NSIZE")
 })
+
+test_that("earliest_r.sh has each of its steps once, and takes the counters' numbers from the functions that are there", {
+  script <- readLines("../../scripts/earliest_r.sh", encoding = "UTF-8")
+  steps <- grep("^[a-z_]+\\(\\) \\{", script, value = TRUE)
+  expect_identical(anyDuplicated(sub("\\(.*", "", steps)), 0L)
+  at <- grep("perl -ne 'chomp; if (/^\\@\\@NAME", script, fixed = TRUE)
+  expect_length(at, 1L)
+  dir <- withr::local_tempdir()
+  writeLines(c("@@NAME base a", "@@NAME base b c", "@@NAME base a", "{", " .COUNT(1e+05)", " x; .COUNT(17); .COUNT(3)"), file.path(dir, "names"))
+  writeLines(c(paste0("O=", dir), gsub("/tmp/names", file.path(dir, "names"), script[at + 0:1], fixed = TRUE)), file.path(dir, "run.sh"))
+  system2("bash", file.path(dir, "run.sh"))
+  expect_identical(readLines(file.path(dir, "names.tsv")), c("base\ta\t1e+05 17 3", "base\tb c\t"))
+})

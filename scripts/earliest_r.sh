@@ -131,29 +131,6 @@ EOF
 }
 
 build() {
-  LC_ALL=C grep -a -n -B3 -E 'error:|^Error|undefined reference|[*][*][*]' $O/make.log | head -n 60; tail -n 20 $O/start.log 2> /dev/null
-  stop "$1"
-}
-
-# The names that each package has once R is built: covr counts the functions that are there then, and not those that only
-# the build used. Written for the oldest R too.
-functions_there() {
-  cat > /tmp/names.R <<'EOF'
-for (p in scan("/w/packages.txt", what = "")) {
-  if (p == "base") at <- ls(pos = length(search()), all.names = TRUE)
-  else {
-    library(p, character.only = TRUE)
-    if (exists("asNamespace") && exists("getNamespace")) at <- ls(asNamespace(p), all.names = TRUE)
-    else at <- ls(pos = 2, all.names = TRUE)
-  }
-  cat(paste(p, at, sep = "\t"), file = "/w/out/names.tsv", sep = "\n", append = TRUE)
-}
-EOF
-  limit 300 bash -c "$B/bin/R $quiet < /tmp/names.R" > $O/names.log 2>&1
-  echo "names: $(cut -f1 $O/names.tsv 2> /dev/null | sort | uniq -c | tr -s ' \n' ' ')"
-}
-
-build() {
   local f n s inline opt='' jobs='' flags='-O0 -w -D_Xconst=const' alarm
   mkdir -p $O/failed; : > $O/facts.tsv; : > $O/steps.tsv
   cd $B || exit 1
