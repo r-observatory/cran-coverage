@@ -440,7 +440,8 @@ r_code_all_lines <- function(counters, out, kept) {
     got <- lapply(counts, function(count) r_code_lines(counters[of, ], count[of], texts))
     data.frame(package = p, got[[1]][c("file", "line")], lapply(got, `[[`, "run"), stringsAsFactors = FALSE)
   }
-  do.call(rbind, parallel::mclapply(unique(counters$package), one, mc.cores = min(4L, parallel::detectCores())))
+  packages <- unique(counters$package)
+  do.call(rbind, parallel::mclapply(packages, one, mc.cores = min(4L, parallel::detectCores(), length(packages))))
 }
 
 #' A table in Markdown of a release's packages: lines of R code, and the share that its examples, its tests and either ran.
