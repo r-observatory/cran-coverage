@@ -80,7 +80,7 @@ EARLIEST_R_CODE_LIMITS <- c(all = 1, package = 2, methods = 4)
     if (length(alone)) paste("R 3.0.0 has R code measured by covr or this way alone:", paste(alone, collapse = ", ")),
     if (length(other)) paste("covr's counts of R 3.0.0's R code are not those of its published rows:", paste(other, collapse = ", ")))
   structure(c("### R code", "",
-              sprintf("Up to %g points apart is fine for all packages together, %g for one, and %g for methods: covr puts its counters in after R is built, and doesn't see the functions run that methods copied while it was built, such as the default of `initialize`.",
+              sprintf("At most %g point apart is fine for all packages together, %g for one, and %g for methods: covr puts its counters in after R is built, and doesn't see the functions run that methods copied while it was built, such as the default of `initialize`.",
                       EARLIEST_R_CODE_LIMITS[["all"]], EARLIEST_R_CODE_LIMITS[["package"]], EARLIEST_R_CODE_LIMITS[["methods"]]), "",
               .md_table(c("Package", "Lines, this way", "covr", "Examples, this way", "covr", "Difference", "Tests, this way", "covr", "Difference", "Either, this way", "covr", "Difference"),
                         c(list(name, .count(lines(code)), .count(lines(by_covr))),

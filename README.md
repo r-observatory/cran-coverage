@@ -412,7 +412,7 @@ How the R code is counted:
   By then the package methods has copied some of its functions, and covr doesn't see the
   copies run. Counters in the source do. In R 3.0.0 the tests run 54.7 % of the lines of
   methods counted this way, and 51.5 % by covr. For the R code of all packages it is
-  54.7 % and 54.3 %. Nothing is changed to hide that.
+  54.7 % and 54.2 %. Nothing is changed to hide that.
 - **Tests that look at R's own code.** Two of them stop at the counters. `primitives.R`
   compares the list of R's primitives with the one in its source, and is told of the
   counter. In 2.13.0 to 2.15.3 compiler's `basics.R` compares functions of stats with
