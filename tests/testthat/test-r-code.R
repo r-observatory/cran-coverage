@@ -305,8 +305,8 @@ test_that("of the files for one system each, which are in one folder up to 0.65.
 test_that("a function that took another name while R was built counts, and the one whose name it took doesn't", {
   counters <- data.frame(package = "methods", id = 1:8, functions = c("make", "make", ".make", "init", "only", "x y", ".last", "last"), stringsAsFactors = FALSE)
   path <- withr::local_tempfile()
-  # init is a generic now, made by a function that is still there under its own name, .last.
-  writeLines(c("methods\tmake\t3\t1", "methods\tinit\t7\t1", "methods\t.last\t7\t1", "methods\tlast\t8\t1", "stats\tonly\t\t0", "stats\tbig\t1e+05 17\t2"), path)
+  # init is a generic now, made by a function that is still there under its own name, .last. A generic has 0 lines here.
+  writeLines(c("methods\tmake\t3\t1", "methods\tinit\t7\t0", "methods\t.last\t7\t1", "methods\tlast\t8\t1", "stats\tonly\t\t0", "stats\tbig\t1e+05 17\t2"), path)
   there <- r_code_there(path)
   # One that only hands on keeps its counters, also with a counter of another one in it, and one whose code is another's
   # doesn't.
