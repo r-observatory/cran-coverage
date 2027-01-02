@@ -130,7 +130,8 @@ EARLIEST_R_CODE_LIMITS <- c(all = 1, package = 2, methods = 4)
 
 #' A run, for a look before it is published, as Markdown lines: what must be accepted, R 3.0.0 measured this way, each
 #' change of `points_all` points between two releases, or `points_package` for a package, the tests that fail only with
-#' counters, those that end too early, the tables of all releases and of each package, and the compiled code that was measured again.
+#' counters, those that end too early, the tables of all releases and of each package, and the compiled code that was
+#' measured again.
 #'
 #' `run` and `check` are lists as .earliest_r_read() gives them, `published` the rows of R 3.0.0's shard, and `was` those of
 #' the shard of these releases before this run. The attribute fault says why the run must not be published.

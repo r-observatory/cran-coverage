@@ -323,10 +323,10 @@ earliest_r_join <- function(compiled, code, path) {
 #' Makes one database of the rows of every release in `releases` that `run`, a run's number, measured, `out`/earliest-r.db,
 #' and one of R 3.0.0's, the check, `out`/check-3.0.0.db. Beside the rows, the table earliest_r_measured says for each
 #' release which run measured it, in which image, which tests failed, which of them only with counters in R's own code, and
-#' which ended before their last line with exit code 0. The table earliest_r_code has the counts of the R code by package, for the summary, and by_covr covr's own counts of R
-#' 3.0.0. The merge into the public database leaves these out. `parts` holds the releases' files
-#' earliest-r-raw-<release>.tar.gz, of the compiled code, and earliest-r-code-<release>.tar.gz, of the R code, and `out` gets
-#' one of both. Gives why the run must not be published, or nothing.
+#' which ended before their last line with exit code 0. The table earliest_r_code has the counts of the R code by package,
+#' for the summary, and by_covr covr's own counts of R 3.0.0. The merge into the public database leaves these out. `parts`
+#' holds the releases' files earliest-r-raw-<release>.tar.gz, of the compiled code, and earliest-r-code-<release>.tar.gz, of
+#' the R code, and `out` gets one of both. Gives why the run must not be published, or nothing.
 earliest_r_collect <- function(releases, parts, out, run) {
   dir.create(out, showWarnings = FALSE, recursive = TRUE)
   files <- file.path(out, c("earliest-r.db", sprintf("check-%s.db", EARLIEST_R_CHECK)))
