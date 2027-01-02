@@ -98,6 +98,43 @@ stop_build() {
   stop "$1"
 }
 
+# The names that each package has once R is built, and the counters in the function of that name: covr counts the functions
+# that are there then, and not those that only the build used. Written for the oldest R too.
+functions_there() {
+  cat > /tmp/names.R <<'EOF'
+for (p in scan("/w/packages.txt", what = "")) {
+  space <- FALSE
+  if (p == "base") at <- ls(pos = length(search()), all.names = TRUE)
+  else {
+    library(p, character.only = TRUE)
+    space <- exists("asNamespace") && exists("getNamespace")
+    if (space) at <- ls(asNamespace(p), all.names = TRUE)
+    else at <- ls(pos = 2, all.names = TRUE)
+  }
+  cat(paste("@@NAME", p, at), file = "/tmp/names", sep = "\n", append = TRUE)
+  for (n in at) {
+    if (space) f <- get(n, envir = asNamespace(p))
+    else if (p == "base") f <- get(n, pos = length(search()))
+    else f <- get(n, pos = 2)
+    if (is.function(f) && !is.null(body(f))) cat(paste("@@NAME", p, n), deparse(body(f)), file = "/tmp/names", sep = "\n", append = TRUE)
+  }
+}
+cat("all names\n")
+EOF
+  rm -f /tmp/names
+  limit 600 bash -c "$B/bin/R $quiet < /tmp/names.R" > $O/names.log 2>&1
+  perl -ne 'chomp; if (/^\@\@NAME (\S+) (.*)/) { $n = "$1\t$2"; $of{$n} = [] unless $of{$n}; next } push @{$of{$n}}, $1 while /\.COUNT\(([0-9.e+]+)\)/g;
+    END { print "$_\t@{$of{$_}}\n" for sort keys %of }' /tmp/names > $O/names.tsv
+  echo "names: $(cut -f1 $O/names.tsv | sort | uniq -c | tr -s ' \n' ' ') $(grep -c '^all names' $O/names.log) $(tail -n 1 $O/names.log)"
+  # A test of R 2.8.0 and later knows all primitives by name.
+  if [ -f $B/tests/primitives.R ]; then sed -i 's/^ff <- ls("package:base", all.names=TRUE)$/ff <- setdiff(ls("package:base", all.names=TRUE), ".COUNT")/' $B/tests/primitives.R; fi
+}
+
+build() {
+  LC_ALL=C grep -a -n -B3 -E 'error:|^Error|undefined reference|[*][*][*]' $O/make.log | head -n 60; tail -n 20 $O/start.log 2> /dev/null
+  stop "$1"
+}
+
 # The names that each package has once R is built: covr counts the functions that are there then, and not those that only
 # the build used. Written for the oldest R too.
 functions_there() {

@@ -205,3 +205,19 @@ test_that("the files are those that the build joins, in each layout that R's sou
   expect_setequal(tolower(files$base), c("r/b.r", "r/unix/u.r"))
   expect_identical(files[sort(names(files)) != "base"], list(eda = "funs/line", mva = c("R/dist", "R/system.unix"), tcltk = "R/unix/zzz.R"))
 })
+
+test_that("a function that took another name while R was built counts, and the one whose name it took doesn't", {
+  counters <- data.frame(package = "methods", id = 1:8, functions = c("make", "make", ".make", "init", "only", "x y", ".last", "last"), stringsAsFactors = FALSE)
+  there <- withr::local_tempfile()
+  # init is a generic now, made by a function that is still there under its own name, .last.
+  writeLines(c("methods\tmake\t3", "methods\tinit\t7", "methods\t.last\t7", "methods\tlast\t8", "stats\tonly\t"), there)
+  expect_identical(r_code_gone(counters, there), c(TRUE, TRUE, FALSE, FALSE, TRUE, FALSE, FALSE, FALSE))
+  expect_false(any(r_code_gone(counters, paste0(there, "-none"))))
+})
+
+test_that("of code for one system only, the branch for Linux counts", {
+  of <- function(text) r_code_package(list("R/a.R" = text), "utils", "2.15.3")$counters$first_line
+  expect_identical(of("if(substr(R.version$os, 1L, 6L) != \"darwin\") {\nf <- function(x)\n  c(x)\n} else {\nf <- function(x)\n  c(x, 2)\n}\n"), 2L)
+  expect_identical(of("if(.Platform$GUI == \"AQUA\") {\nf <- function(x)\n  c(x)\n} else {\nf <- function(x)\n  c(x, 2)\n}\n"), 5L)
+  expect_identical(of("f <- function(x)\n  c(x)\nif(FALSE)\nf <- function(x)\n  c(x, 2)\n"), 1L)
+})

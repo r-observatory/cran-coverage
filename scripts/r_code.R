@@ -95,8 +95,8 @@ r_code_value <- function(e) {
 r_code_branches <- function(e) {
   asked <- paste(deparse(e[[2]]), collapse = " ")
   branches <- as.list(e)[-(1:2)]
-  if (grepl("OS.type == \"windows\"", asked, fixed = TRUE)) return(branches[-1])
-  if (grepl("OS.type (!= \"windows\"|== \"unix\")", asked)) return(branches[1])
+  if (grepl("^(F|FALSE)$|OS.type == \"windows\"|GUI == \"AQUA\"", asked)) return(branches[-1])
+  if (grepl("OS.type (!= \"windows\"|== \"unix\")|R.version[$]os.* != \"darwin\"", asked)) return(branches[1])
   branches
 }
 
@@ -398,6 +398,28 @@ r_code_counts <- function(path, n) {
   colSums(bytes * 256^(0:7))
 }
 
+#' Which counters are in functions that are gone once R is built: covr counts those that are there then. `there` is the file
+#' of scripts/earliest_r.sh with a package, a name and the numbers of the counters in the function of that name. The
+#' package methods renames functions while it is built, so that one without its name is still there when its counters are,
+#' and the one whose name it took is gone. Methods and functions in lists have no name to look for, and count as there.
+r_code_gone <- function(counters, there) {
+  gone <- logical(nrow(counters))
+  if (!file.exists(there)) return(gone)
+  there <- strsplit(readLines(there, warn = FALSE), "\t", fixed = TRUE)
+  ids <- lapply(there, function(x) if (length(x) > 2L) as.integer(as.numeric(strsplit(x[3], " ", fixed = TRUE)[[1]])))
+  names <- vapply(there, function(x) paste(x[1:2], collapse = "\t"), "")
+  own <- paste(counters$package, counters$functions, sep = "\t")
+  named <- own %in% names
+  gone <- counters$package %in% vapply(there, `[`, "", 1L) & !grepl(" ", counters$functions, fixed = TRUE) & !named
+  renamed <- unique(own[gone & counters$id %in% unlist(ids)])
+  gone <- gone & !own %in% renamed
+  for (i in which(lengths(ids) > 0L)) {
+    from <- intersect(own[match(ids[[i]], counters$id)], renamed)
+    if (length(from)) gone <- gone | (own == names[i] & !counters$id %in% ids[[i]])
+  }
+  gone
+}
+
 #' Every line of R code of a release's packages and whether it ran in each run in `out`: start, examples, tests,
 #' recommended and packages. Each of the last three has the ones before it in it. Functions that are gone once R is built,
 #' by out/names.tsv, are left out. `kept` has the files as they were.
@@ -405,18 +427,9 @@ r_code_all_lines <- function(counters, out, kept) {
   runs <- c("start", "examples", "tests", "recommended", "packages")
   runs <- runs[file.exists(file.path(out, paste0("counts-", runs)))]
   counts <- lapply(stats::setNames(nm = runs), function(r) r_code_counts(file.path(out, paste0("counts-", r)), nrow(counters)))
-  there <- file.path(out, "names.tsv")
-  if (file.exists(there)) {
-    there <- strsplit(readLines(there, warn = FALSE), "\t", fixed = TRUE)
-    known <- vapply(there, `[`, "", 1L)
-    there <- vapply(there, paste, "", collapse = "\t")
-    gone <- counters$package %in% known & !grepl(" ", counters$functions, fixed = TRUE) & !paste(counters$package, counters$functions, sep = "\t") %in% there
-    missing <- unique(paste(counters$package, counters$functions)[gone])
-    message(sum(gone), " counters are in ", length(missing), " functions that are gone once R is built: ", paste(missing, collapse = ", "))
-  } else {
-    gone <- logical(nrow(counters))
-    message("no list of the functions that are there once R is built")
-  }
+  gone <- r_code_gone(counters, file.path(out, "names.tsv"))
+  missing <- unique(paste(counters$package, counters$functions)[gone])
+  message(sum(gone), " counters are in ", length(missing), " functions that are gone once R is built: ", paste(missing, collapse = ", "))
   one <- function(p) {
     of <- which(counters$package == p & !gone)
     if (!length(of)) return()
