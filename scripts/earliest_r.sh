@@ -101,15 +101,14 @@ stop_build() {
 # The names that each package has once R is built, and the counters in the function of that name: covr counts the functions
 # that are there then, and not those that only the build used. Written for the oldest R too.
 functions_there() {
-  # R 0.49 doesn't build its packages eda and mva.
-  if before 0.50; then echo base > /tmp/packages; else cp /w/packages.txt /tmp/packages; fi
+  local p
   cat > /tmp/names.R <<'EOF'
-for (p in scan("/tmp/packages", what = "")) {
+for (p in scan("/tmp/package", what = "")) {
   space <- FALSE
   if (p == "base") pos <- length(search())
   else {
     library(p, character.only = TRUE)
-    space <- exists("asNamespace") && exists("getNamespace")
+    if (exists("loadedNamespaces")) space <- !is.na(match(p, loadedNamespaces()))
     pos <- match(paste("package:", p, sep = ""), search())
     if (is.na(pos)) pos <- match(paste("library:", p, sep = ""), search())
   }
@@ -127,10 +126,15 @@ for (p in scan("/tmp/packages", what = "")) {
 cat("all names\n")
 EOF
   rm -f /tmp/names
-  limit 600 bash -c "$B/bin/R $quiet < /tmp/names.R" > $O/names.log 2>&1
+  while read -r p; do
+    # R 0.49 doesn't build its packages eda and mva.
+    if before 0.50 && [ "$p" != base ]; then continue; fi
+    echo "$p" > /tmp/package
+    limit 300 bash -c "$B/bin/R $quiet < /tmp/names.R"
+  done < /w/packages.txt > $O/names.log 2>&1
   perl -ne 'chomp; if (/^\@\@NAME (\S+) (.*)/) { $n = "$1\t$2"; $of{$n} = [] unless $of{$n}; next } push @{$of{$n}}, $1 while /\.COUNT\(([0-9.e+]+)\)/g;
     END { print "$_\t@{$of{$_}}\n" for sort keys %of }' /tmp/names > $O/names.tsv
-  echo "names: $(cut -f1 $O/names.tsv | sort | uniq -c | tr -s ' \n' ' ') $(grep -c '^all names' $O/names.log) $(tail -n 1 $O/names.log)"
+  echo "names: $(cut -f1 $O/names.tsv | sort | uniq -c | tr -s ' \n' ' ') of $(grep -c '^all names' $O/names.log) packages"
   # A test of R 2.8.0 and later knows all primitives by name.
   if [ -f $B/tests/primitives.R ]; then sed -i 's/^ff <- ls("package:base", all.names=TRUE)$/ff <- setdiff(ls("package:base", all.names=TRUE), ".COUNT")/' $B/tests/primitives.R; fi
 }
