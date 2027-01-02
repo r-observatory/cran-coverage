@@ -80,11 +80,12 @@ base_r_relative <- function(file, root) {
 
 #' The base package a file of R's sources belongs to, from its relative name: the package whose
 #' folder holds its R code or compiled code, base for the interpreter's own folders, else NA.
-base_r_owner <- function(file) {
+#' scripts/earliest_r.R gives the packages and folders of releases before 3.0.0.
+base_r_owner <- function(file, packages = BASE_R_PACKAGES, core_dirs = BASE_R_CORE_DIRS) {
   in_pkg <- grepl("^src/library/[^/]+/(R|src)/", file)
   owner <- ifelse(in_pkg, sub("^src/library/([^/]+)/.*$", "\\1", file), NA_character_)
-  owner[!owner %in% BASE_R_PACKAGES] <- NA_character_
-  core <- Reduce(`|`, lapply(BASE_R_CORE_DIRS, function(d) startsWith(file, paste0(d, "/"))),
+  owner[!owner %in% packages] <- NA_character_
+  core <- Reduce(`|`, lapply(core_dirs, function(d) startsWith(file, paste0(d, "/"))),
                  logical(length(file)))
   owner[is.na(owner) & !in_pkg & core] <- "base"
   owner
@@ -254,6 +255,33 @@ base_r_split <- function(cov, source_dir = attr(cov, "root")) {
   list(by_package = by_package, unowned = sort(unique(rel[is.na(owner) & nzchar(rel)])))
 }
 
+#' How many of a package's lines of compiled code R's examples ran, and how many its examples or its
+#' tests, each also as a share, from its coverage by both. A line that both ran counts once.
+#'
+#' The lines are those of the tests' coverage, as in compiled_lines_total, so the shares by examples, by
+#' tests and by either are of the same lines. Each object has every line of the same build once, run or
+#' not. Where they differ, a message says so: a line that only the examples' counts is left out, and
+#' one that only the tests' counts is one that the examples did not run.
+base_r_compiled_by_examples <- function(examples, tests, package) {
+  lines <- function(cov) {
+    d <- .cov_df(cov)
+    d <- d[d$is_compiled, , drop = FALSE]
+    data.frame(at = paste(d$filename, d$first_line), run = d$covered, stringsAsFactors = FALSE)
+  }
+  ex <- lines(examples)
+  te <- lines(tests)
+  only <- c(sum(!ex$at %in% te$at), sum(!te$at %in% ex$at))
+  if (any(only > 0L)) {
+    message(sprintf("%s: lines of compiled code that only the examples' coverage counts, and that are left out: %d. Only the tests': %d.",
+                    package, only[1], only[2]))
+  }
+  by_examples <- te$at %in% ex$at[ex$run]
+  either <- by_examples | te$run
+  pct <- function(run) if (length(run)) round(100 * mean(run), 4) else NA_real_
+  data.frame(compiled_examples_covered = sum(by_examples), compiled_examples_pct = pct(by_examples),
+             compiled_either_covered = sum(either), compiled_either_pct = pct(either))
+}
+
 #' One summary row per base package from R's examples and R's tests, with its files and
 #' functions, and the files no package owns. See the interface in the base-R coverage plan.
 #' `source_dir` is R's source folder, for a saved run whose own is no longer there.
@@ -268,7 +296,8 @@ base_r_rows <- function(examples, tests, info, failures, meta, source_dir = attr
   }
 
   rows <- lapply(BASE_R_PACKAGES, function(p) {
-    s <- summarise_coverage(te$by_package[[p]])
+    s <- cbind(summarise_coverage(te$by_package[[p]]),
+               base_r_compiled_by_examples(ex$by_package[[p]], te$by_package[[p]], p))
     examples_pct <- summarise_coverage(ex$by_package[[p]])$line_pct
     failed <- c(examples = p %in% failures$examples, tests = p %in% failures$tests)
     status <- if (p == "datasets") "ok"

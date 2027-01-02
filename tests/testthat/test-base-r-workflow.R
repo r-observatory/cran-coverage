@@ -137,7 +137,8 @@ test_that("a collection that stops leaves every step's time and exit code beside
 #' the step's exit status and output, the release's files after it, the commands gh got in their
 #' order, and what the step wrote to GITHUB_OUTPUT. `release` holds the assets the release has, as
 #' files or as text, and `out` the artifact's. An upload whose files match `break_upload` fails. R's
-#' current release is `current`, and covr's version is 4.1.0.
+#' current release is `current`, and covr's version is 4.1.0. With BREAK_COUNT in `env` the rows of a
+#' shard can't be counted.
 release_step <- function(name, env = character(), release = list(), out = list(), break_upload = "", current = "4.6.2") {
   root <- withr::local_tempdir()
   for (d in c("bin", "release", "out")) dir.create(file.path(root, d))
@@ -154,6 +155,7 @@ release_step <- function(name, env = character(), release = list(), out = list()
   stub("sleep", "exit 0")
   stub("curl", 'if [[ "$*" != *rversions/r-release* ]]; then exit 1; fi', sprintf("echo '{\"version\":\"%s\"}'", current))
   stub("Rscript", 'if [[ "$*" == *available.packages* ]]; then printf 4.1.0; exit 0; fi',
+       'if [[ "$*" == *summary_row_count* ]] && [ -n "${BREAK_COUNT:-}" ]; then exit 1; fi',
        sprintf('exec "%s" "$@"', file.path(R.home("bin"), "Rscript")))
   stub("gh", 'echo "$*" >> "$ROOT/calls.txt"', 'command=$2; shift 3', 'case "$command" in',
        '  view) ls "$ROOT/release" ;;',
@@ -283,6 +285,15 @@ test_that("a shard is not put up when what it was made of can't be", {
   expect_match(got$uploads, "base-r-raw-4.5.3.tar.gz$")
   got <- publish_step(artifact_of("4.5.3"), break_upload = "shard")
   expect_false(got$status == 0L)
+  expect_identical(got$release, "base-r-raw-4.5.3.tar.gz")
+})
+
+test_that("a shard that is not sent, as its rows could not be counted, makes the job fail", {
+  withr::local_envvar(BREAK_COUNT = "1")
+  got <- publish_step(artifact_of("4.5.3"))
+  expect_match(got$log, "refusing to publish shard DB", all = FALSE)
+  expect_identical(got$status, 1L)
+  expect_match(got$log, "could not put cran-coverage-shard-base-r-4.5.3.db on internal", all = FALSE)
   expect_identical(got$release, "base-r-raw-4.5.3.tar.gz")
 })
 

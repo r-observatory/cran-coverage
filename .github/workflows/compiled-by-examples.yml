@@ -1,0 +1,289 @@
+name: Compiled code that R's examples ran
+# For releases of R that base-r.yml measured before it worked out how much of R's compiled code the
+# examples ran, and how much the examples or the tests: compiled_examples_covered, compiled_examples_pct,
+# compiled_either_covered and compiled_either_pct. They come from what those runs kept on the internal
+# release, so nothing is measured again. Without publish the run only prints them.
+# See "Coverage of R's own packages" in README.md.
+on:
+  workflow_dispatch:
+    inputs:
+      releases:
+        description: "Releases of R with spaces between them, e.g. 4.5.3 4.6.2. Empty: every one whose raw file is on the internal release."
+        type: string
+        default: ""
+      publish:
+        description: "Write the figures into the releases' shards on the internal release. Off, the run only prints them."
+        type: boolean
+        default: false
+permissions:
+  contents: read
+env:
+  INTERNAL_TAG: internal-covr4
+  # The same image and snapshot as update.yml; tests/check-pins.sh checks both.
+  PACKAGE_SOURCE: ppm
+  PPM_SNAPSHOT: "2026-12-12"
+  GH_REPO: ${{ github.repository }}
+jobs:
+  releases:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      list: ${{ steps.list.outputs.list }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: The releases to read
+        id: list
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ASKED: ${{ inputs.releases }}
+        run: |
+          set -euo pipefail
+          SHARD_INDEX=base-r
+          source scripts/leg_release.sh
+          assets=$(with_retries 3 30 gh release view "$INTERNAL_TAG" --json assets -q '.assets[].name')
+          # Only runs from 3.0.0 on keep covr's objects.
+          kept=$(sed -nE 's/^base-r-raw-(([3-9]|[1-9][0-9]+)\.[0-9]+\.[0-9]+)\.tar\.gz$/\1/p' <<<"$assets")
+          if [ -n "$ASKED" ]; then
+            read -ra asked <<<"$ASKED"
+            for release in "${asked[@]}"; do
+              if ! grep -qxF -- "$release" <<<"$kept"; then
+                echo "the raw file of R $release is not on $INTERNAL_TAG, or R $release is before 3.0.0" >&2
+                exit 1
+              fi
+            done
+            kept=$(printf '%s\n' "${asked[@]}")
+          fi
+          echo "list=$(sort -uV <<<"$kept" | jq -Rnc '[inputs]')" >> "$GITHUB_OUTPUT"
+
+  read:
+    needs: releases
+    runs-on: ubuntu-latest
+    container: rocker/r2u:noble@sha256:cba79a1ae43bc489581624a88d70944e33038b7997c6d58776fc41073c275360
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        release: ${{ fromJSON(needs.releases.outputs.list) }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Tools
+        run: |
+          set -euo pipefail
+          apt-get update -qq || true
+          apt-get install -y --no-install-recommends gh libcurl4-openssl-dev libssl-dev
+          Rscript -e '
+            source("scripts/config.R"); source("scripts/coverage.R")
+            use_ppm_source()
+            install.packages(c("covr", "DBI", "RSQLite"))
+            if (!all(vapply(c("covr", "DBI", "RSQLite"), requireNamespace, logical(1), quietly = TRUE))) quit(status = 1)
+          '
+      - name: The release's figures
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE: ${{ matrix.release }}
+        run: |
+          set -euo pipefail
+          SHARD_INDEX=base-r-$RELEASE
+          source scripts/leg_release.sh
+          mkdir -p kept out
+          with_retries 3 30 gh release download "$INTERNAL_TAG" --pattern "base-r-raw-$RELEASE.tar.gz" --pattern "$SHARD_ASSET" --dir kept --clobber
+          tar -xzf "kept/base-r-raw-$RELEASE.tar.gz" -C kept coverage-examples.rds coverage-tests.rds
+          Rscript scripts/compiled_by_examples.R read kept "kept/$SHARD_ASSET" "out/$RELEASE.csv"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: compiled-by-examples-${{ matrix.release }}
+          path: out/${{ matrix.release }}.csv
+          retention-days: 90
+          if-no-files-found: error
+
+  # Of the releases that could be read. One that couldn't has made the run red by now.
+  table:
+    needs: read
+    if: ${{ !cancelled() && needs.read.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    container: rocker/r2u:noble@sha256:cba79a1ae43bc489581624a88d70944e33038b7997c6d58776fc41073c275360
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: compiled-by-examples-*
+          path: figures
+          merge-multiple: true
+      - name: Print the figures
+        run: Rscript scripts/compiled_by_examples.R table figures | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # It waits for update.yml's run, which merges the shards, as base-r.yml's publish job does.
+  publish:
+    needs: read
+    if: ${{ !cancelled() && needs.read.result != 'skipped' && inputs.publish }}
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    container: rocker/r2u:noble@sha256:cba79a1ae43bc489581624a88d70944e33038b7997c6d58776fc41073c275360
+    timeout-minutes: 90
+    concurrency:
+      group: cran-coverage-update
+      cancel-in-progress: false
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Tools
+        run: |
+          set -euo pipefail
+          apt-get update -qq || true
+          apt-get install -y --no-install-recommends gh jq procps libcurl4-openssl-dev libssl-dev
+          Rscript -e '
+            source("scripts/config.R"); source("scripts/coverage.R")
+            use_ppm_source()
+            install.packages(c("DBI", "RSQLite"))
+            if (!all(vapply(c("DBI", "RSQLite"), requireNamespace, logical(1), quietly = TRUE))) quit(status = 1)
+          '
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: compiled-by-examples-*
+          path: figures
+          merge-multiple: true
+      # Each shard is taken from the release anew, since it may have been made again while this job waited.
+      # gh deletes the old file before it uploads the new one, so an upload that fails leaves the release
+      # without that shard. The first one to fail ends the job, before it can cost another. It is tried for
+      # a quarter of an hour. Without that, 60 shards take some ten minutes, so the rest of the time is for
+      # uploads that work at a later try. The step ends before the job does, so the three after it can run.
+      - name: Write the figures into the shards on the internal release
+        timeout-minutes: 80
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          echo $$ > out/pid
+          SHARD_INDEX=base-r
+          source scripts/leg_release.sh
+          listing=$(with_retries 3 30 gh release view "$INTERNAL_TAG" --json assets)
+          all_written=1
+          for figures in figures/*.csv; do
+            release=$(basename "$figures" .csv)
+            SHARD_ASSET=cran-coverage-shard-base-r-$release.db
+            PRIOR_ROWS=$(fetch_shard_db "$listing")
+            if [ "$PRIOR_ROWS" -eq 0 ]; then
+              if jq -e --arg a "$SHARD_ASSET" 'any(.assets[].name; . == $a)' <<<"$listing" >/dev/null; then
+                echo "$SHARD_ASSET on $INTERNAL_TAG could not be read"
+              else
+                echo "$SHARD_ASSET is not on $INTERNAL_TAG"
+                echo "$release" >> out/absent.txt
+              fi
+              all_written=0
+              continue
+            fi
+            cp -f out/cran-coverage.db out/as-released
+            if ! Rscript scripts/compiled_by_examples.R fill "$figures" out/cran-coverage.db; then
+              all_written=0
+              continue
+            fi
+            if cmp -s out/cran-coverage.db out/as-released; then
+              echo "$release" >> out/written.txt
+              echo "$SHARD_ASSET has the figures of R $release already; it is not sent again"
+              continue
+            fi
+            echo "$SHARD_ASSET" > out/uploading.txt
+            publish_db now
+            if [ "$db_failed" -ne 0 ]; then exit 1; fi
+            rm out/uploading.txt
+            # publish_db makes this file only once it has counted the rows. When it can't, it says so,
+            # leaves the release as it is, and doesn't fail.
+            if [ ! -e "out/$SHARD_ASSET" ]; then
+              all_written=0
+              continue
+            fi
+            echo "$release" >> out/written.txt
+            echo "$SHARD_ASSET has the figures of R $release"
+          done
+          if [ "$all_written" -eq 0 ]; then exit 1; fi
+      # A cancel or the time limit ends the step, but not its script, which goes on inside the container.
+      # It would delete the next shard after these were kept. So it is ended here, with the gh it started.
+      - name: End what still writes
+        if: failure() || cancelled()
+        run: |
+          set -euo pipefail
+          if [ ! -s out/pid ]; then exit 0; fi
+          ended=()
+          # Each is stopped before its children are looked up, so that it can't start another meanwhile.
+          end() {
+            local child
+            if ! kill -STOP "$1" 2>/dev/null; then return 0; fi
+            for child in $(pgrep -P "$1"); do end "$child"; done
+            kill -KILL "$1" 2>/dev/null || true
+            ended+=("$1")
+          }
+          end "$(cat out/pid)"
+          for pid in ${ended[@]+"${ended[@]}"}; do
+            for ((n = 0; n < 60; n++)); do
+              state=$(ps -o stat= -p "$pid" || true)
+              # Z: it has ended, and nothing in the container takes it off the list.
+              case "$state" in "" | Z*) continue 2 ;; esac
+              sleep 1
+            done
+            echo "::error::process $pid still runs and may delete another shard"
+            exit 1
+          done
+          echo "ended: ${ended[*]:-nothing, the script was no longer running}"
+      # Not named compiled-by-examples-*: the job can be run again alone, and takes those for figures.
+      - name: Keep the shards
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@v7
+        with:
+          name: shards-unsent-attempt-${{ github.run_attempt }}
+          path: out/*.db
+          if-no-files-found: ignore
+          retention-days: 90
+      - name: Say what was not written, and what is missing
+        if: failure() || cancelled()
+        run: |
+          set -euo pipefail
+          say() { printf '%s\n' "$@" | tee -a "$GITHUB_STEP_SUMMARY"; }
+          mkdir -p out
+          touch out/uploading.txt out/written.txt out/absent.txt
+          missing=$(cat out/uploading.txt)
+          if [ -n "$missing" ]; then
+            echo "::error::$missing may be missing from $INTERNAL_TAG; put the copy in this run's artifacts back before the next run"
+            say "$missing may be missing from $INTERNAL_TAG: gh deletes the old file before it uploads the new one, and that upload failed or was cut off. The copy in this run's artifacts has the figures. To put it back:" "" \
+              "    gh run download $GITHUB_RUN_ID -n shards-unsent-attempt-$GITHUB_RUN_ATTEMPT -D unsent" \
+              "    gh release upload $INTERNAL_TAG unsent/$missing --clobber" ""
+          fi
+          while read -r release; do
+            shard=cran-coverage-shard-base-r-$release.db
+            echo "::error::$shard is not on $INTERNAL_TAG; an upload of an earlier attempt may have lost it"
+            say "$shard is not on $INTERNAL_TAG, so it was not filled. If an earlier attempt of this run lost it, that attempt's artifact has a copy with the figures. To put it back:" "" \
+              "    gh run download $GITHUB_RUN_ID -p 'shards-unsent-attempt-*' -D unsent" \
+              "    gh release upload $INTERNAL_TAG unsent/*/$shard --clobber" ""
+          done < out/absent.txt
+          left=""
+          for figures in figures/*.csv; do
+            release=$(basename "$figures" .csv)
+            if [ -e "$figures" ] && [ "$missing" != "cran-coverage-shard-base-r-$release.db" ] &&
+              ! grep -qxF -- "$release" out/written.txt out/absent.txt; then
+              left="$left $release"
+            fi
+          done
+          if [ -n "$left" ]; then
+            echo "::error::not written back: R$left"
+            say "Not written back: R$left. Their shards on $INTERNAL_TAG are as they were. The log of the step that writes says why, unless the job ended before it came to them. To try them again:" "" \
+              "    gh workflow run compiled-by-examples.yml -f publish=true -f releases=\"${left# }\"" ""
+          fi

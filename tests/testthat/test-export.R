@@ -193,10 +193,55 @@ test_that("the merge empties the counts of compiled code that covr 3 did not cou
   expect_identical(n, 7L)
   want <- .failing_suites()
   want[1:2, c("compiled_lines_total", "compiled_lines_covered")] <- NA
-  got <- from_db(out, "SELECT * FROM coverage_summary WHERE package <> 'new'")
-  expect_equal(got, want)
+  got <- function() from_db(out, "SELECT * FROM coverage_summary WHERE package <> 'new'")[names(want)]
+  expect_equal(got(), want)
 
   # Once is enough: the next merge finds none.
   expect_no_message(merge_shards(cov_db("new", "1.0", "4.1.0"), out))
-  expect_equal(from_db(out, "SELECT * FROM coverage_summary WHERE package <> 'new'"), want)
+  expect_equal(got(), want)
+})
+
+# What only R's own packages have: how much of their compiled code R's examples ran.
+.r_columns <- c(compiled_examples_covered = "INTEGER", compiled_examples_pct = "REAL", compiled_either_covered = "INTEGER",
+                compiled_either_pct = "REAL", example_pages = "INTEGER", example_pages_ok = "INTEGER")
+
+#' The types of those columns in the coverage_summary at `path`, by name.
+r_columns_of <- function(path) {
+  columns <- from_db(path, "PRAGMA table_info(coverage_summary)")
+  stats::setNames(columns$type, columns$name)[names(.r_columns)]
+}
+
+#' A coverage database with the rows `df`, from before those columns.
+db_before <- function(df, envir = parent.frame()) {
+  path <- withr::local_tempfile(fileext = ".db", .local_envir = envir)
+  con <- DBI::dbConnect(RSQLite::SQLite(), path)
+  on.exit(DBI::dbDisconnect(con))
+  DBI::dbWriteTable(con, "coverage_summary", df)
+  path
+}
+
+test_that("a new table has the columns of R's compiled code, and they are empty for a CRAN package", {
+  path <- shard_with(data.frame(package = "aa", version = "1.0", line_pct = 50))
+  expect_identical(r_columns_of(path), .r_columns)
+  expect_true(all(is.na(from_db(path, "SELECT * FROM coverage_summary")[names(.r_columns)])))
+})
+
+test_that("a public database and shards from before those columns go on, with the columns empty", {
+  cran <- data.frame(package = "aa", version = "1.0", line_pct = 50, compiled_lines_total = 8L, catalogue = NA_character_)
+  stats <- function(version) data.frame(package = "stats", version = version, line_pct = 70, compiled_lines_total = 10L, catalogue = "r")
+  out <- db_before(rbind(cran, stats("4.5.3")))
+  given <- data.frame(stats("4.6.2"), compiled_examples_covered = 6L, compiled_examples_pct = 60, compiled_either_covered = 9L,
+                      compiled_either_pct = 90, example_pages = 3L, example_pages_ok = 2L)
+  expect_identical(merge_shards(c(db_before(stats("4.5.2")), shard_with(given)), out), 4L)
+  expect_identical(r_columns_of(out), .r_columns)
+  got <- from_db(out, "SELECT * FROM coverage_summary ORDER BY package, version")
+  expect_equal(got[names(cran)], rbind(cran, stats("4.5.2"), stats("4.5.3"), stats("4.6.2")))
+  expect_true(all(is.na(got[1:3, names(.r_columns)])))
+  expect_equal(as.list(got[4, names(given)]), as.list(given))
+})
+
+test_that("a public database gets those columns also when no shard has a row", {
+  out <- db_before(data.frame(package = "aa", version = "1.0", line_pct = 50))
+  expect_identical(merge_shards(character(), out), 1L)
+  expect_identical(r_columns_of(out), .r_columns)
 })

@@ -4,7 +4,7 @@
 #'
 #' `r` maps a relative path to the code written there. `compiled` maps a relative
 #' path to `list(examples = counts, tests = counts)`, one count per line of a file
-#' written with that many lines. With `absolute = FALSE`, covr is run from `root`
+#' written with as many lines as the longer one. With `absolute = FALSE`, covr is run from `root`
 #' with relative paths, so the file names come out relative.
 fake_base_r <- function(root, r, tests, examples, compiled = list(), absolute = TRUE) {
   write_at <- function(rel, lines) {
@@ -12,7 +12,7 @@ fake_base_r <- function(root, r, tests, examples, compiled = list(), absolute = 
     writeLines(lines, file.path(root, rel))
   }
   for (rel in names(r)) write_at(rel, r[[rel]])
-  for (rel in names(compiled)) write_at(rel, rep("int x;", length(compiled[[rel]]$tests)))
+  for (rel in names(compiled)) write_at(rel, rep("int x;", max(lengths(compiled[[rel]]))))
 
   path <- function(rel) if (absolute) file.path(root, rel) else rel
   run <- function(code, which) {
