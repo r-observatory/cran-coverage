@@ -22,25 +22,25 @@ measured <- function(runs, facts = c("system\tgcov\tgcov (Debian 4.3.2-1.1) 4.3.
 }
 
 #' The results of a release's R code in the folder r-code of `dir`, as scripts/r_code_run.R leaves them. Each of `packages`
-#' has 40 lines of R code in one file with two functions, and its numbers say how many of them, from the first one on, ran
+#' has `size` lines of R code in one file with two functions, and its numbers say how many of them, from the first one on, ran
 #' when R started, in its examples and in its tests. `no_lines` are lines of compiled code that covr leaves out of a share,
 #' by file.
 r_code_kept <- function(dir, packages = list(base = c(1, 20, 30)), facts = readLines(file.path(dir, "facts.tsv")), no_lines = list(),
-                        differences = data.frame(package = character(), name = character(), what = character(), lines = integer()), by_covr = NULL) {
+                        differences = data.frame(package = character(), name = character(), what = character(), lines = integer()), by_covr = NULL, size = 40L) {
   to <- file.path(dir, "r-code")
   dir.create(to, showWarnings = FALSE)
   has_tests <- !any(grepl("^tests\tall\tnone", facts))
   each <- function(one) do.call(rbind, Map(one, names(packages), packages))
   tables <- list(
     lines.tsv.gz = each(function(p, n) {
-      d <- data.frame(package = p, file = "R/a.R", line = 1:40, start = 1:40 <= n[1], examples = 1:40 <= n[2], tests = 1:40 <= n[3])
+      d <- data.frame(package = p, file = "R/a.R", line = seq_len(size), start = seq_len(size) <= n[1], examples = seq_len(size) <= n[2], tests = seq_len(size) <= n[3])
       if (has_tests) d else d[names(d) != "tests"]
     }),
-    packages.tsv = each(function(p, n) data.frame(package = p, lines_total = 40L, examples_covered = n[2], tests_covered = if (has_tests) n[3] else NA,
+    packages.tsv = each(function(p, n) data.frame(package = p, lines_total = size, examples_covered = n[2], tests_covered = if (has_tests) n[3] else NA,
                                                   either_covered = max(n[2], if (has_tests) n[3]), expr_total = 50L, expr_covered = if (has_tests) n[3] + 5L else NA)),
-    files.tsv.gz = if (has_tests) each(function(p, n) data.frame(package = p, file = "R/a.R", lines_covered = n[3], lines_total = 40L, coverage_pct = 100 * n[3] / 40)),
-    functions.tsv.gz = if (has_tests) each(function(p, n) data.frame(package = p, file = "R/a.R", label = c("f", "g"), lines_covered = c(min(n[3], 20), max(n[3] - 20, 0)),
-                                                                     lines_total = 20L, coverage_pct = 5 * c(min(n[3], 20), max(n[3] - 20, 0)))),
+    files.tsv.gz = if (has_tests) each(function(p, n) data.frame(package = p, file = "R/a.R", lines_covered = n[3], lines_total = size, coverage_pct = 100 * n[3] / size)),
+    functions.tsv.gz = if (has_tests) each(function(p, n) data.frame(package = p, file = "R/a.R", label = c("f", "g"), lines_covered = c(min(n[3], size / 2), max(n[3] - size / 2, 0)),
+                                                                     lines_total = size %/% 2L, coverage_pct = 200 / size * c(min(n[3], size / 2), max(n[3] - size / 2, 0)))),
     `no-lines.tsv.gz` = {
       files <- grep("[.](c|f|y|h)$", readLines(file.path(dir, "files.txt")), value = TRUE)
       data.frame(file = files, lines = vapply(files, function(f) paste(no_lines[[f]], collapse = " "), ""))

@@ -237,6 +237,23 @@ test_that("a package whose examples stopped or whose own test failed says so, wi
   expect_identical(c(row$covr_status, row$fail_reason), c("test_error", "R's tests failed for base, with counters in R's source and not without"))
 })
 
+test_that("a failed check of one of R's own packages is in that package's row, like a failed test", {
+  rows <- function(steps, facts = character()) {
+    dir <- sound(envir = parent.frame())
+    r_code_kept(dir, list(base = c(1, 20, 30), tools = c(1, 20, 30)))
+    write(steps, file.path(dir, "r-code", "steps.tsv"), append = TRUE)
+    write(facts, file.path(dir, "r-code", "facts.tsv"), append = TRUE)
+    earliest_r_rows(dir, "1.3.1")$summary[c("package", "covr_status", "tests_passed", "fail_reason")]
+  }
+  got <- rows(c("check-tools 20 1", "check-Matrix 5 1"))
+  expect_identical(got$covr_status, c("ok", "test_error"))
+  expect_identical(got$tests_passed, c(TRUE, FALSE))
+  # Only the build with counters runs these checks.
+  expect_identical(got$fail_reason, c(NA, "R's check of tools failed; it is run with counters in R's source alone"))
+  expect_identical(rows("check-tools 20 1", "own-failed\ttools\tx.R: Error")$fail_reason[2],
+                   "R's tests failed for tools, with counters in R's source and not without; R's check of tools failed; it is run with counters in R's source alone")
+})
+
 test_that("a release that has no tests has no figure for them, and either is the examples", {
   dir <- measured(list(start = character(), examples = c("@@OBJ src/main", report("arithmetic.c", "1" = 1, "2" = 0))),
                   facts = c("system\tgcov\tgcov 4.3.2", "system\tlocale\tC", "examples\tbase\tok", "tests\tall\tnone"))
@@ -313,12 +330,10 @@ test_that("more than a hundredth of a package's lines without a count, or withou
   faults <- function(..., package = "base", release = "1.3.1") {
     dir <- sound(envir = parent.frame())
     d <- rbind(...)
-    packages <- list(base = c(1, 20, 30))
-    packages[[package]] <- c(1, 20, 30)
-    r_code_kept(dir, packages, differences = data.frame(package = package, name = d[, 1], what = d[, 2], lines = as.integer(d[, 3])))
+    packages <- list(base = c(1, 200, 300))
+    packages[[package]] <- c(1, 200, 300)
     # 400 lines, so that a hundredth are 4.
-    path <- file.path(dir, "r-code", "packages.tsv")
-    utils::write.table(transform(utils::read.delim(path), lines_total = 400L), path, sep = "\t", quote = FALSE, row.names = FALSE)
+    r_code_kept(dir, packages, differences = data.frame(package = package, name = d[, 1], what = d[, 2], lines = as.integer(d[, 3])), size = 400L)
     faults_of(dir)
   }
   expect_identical(faults(c("f", "gone", 4), c("g", "new", 4)), character())
@@ -330,14 +345,42 @@ test_that("more than a hundredth of a package's lines without a count, or withou
   expect_match(faults(c("makeGeneric", "gone", 90)), "90 of the 400 lines of base")
 })
 
+test_that("counts that are cut off, or that lack a part of R, are a fault", {
+  # Each run names every line that can run. Here the tests' text ends in the middle.
+  half <- c("@@OBJ src/main", report("arithmetic.c", stats::setNames(rep(1L, 20), 1:20)))
+  expect_identical(faults_of(sound(tests = half)), "R 1.3.1: its counts of the tests have 20 of the 40 lines that can run")
+  # One line in 173,165 differs in R 2.15.3.
+  lines <- function(run, n = 2000) c("@@OBJ src/main", report("arithmetic.c", stats::setNames(as.integer(seq_len(n) <= run), seq_len(n))))
+  expect_identical(faults_of(sound(start = lines(10, 1999), examples = lines(200), tests = lines(300))), character())
+  # All of src/main, then all of base.
+  nmath <- function(run) sub("src/main", "src/nmath", sub("arithmetic.c", "fround.c", c("@@OBJ src/main", report("arithmetic.c", stats::setNames(as.integer(1:40 <= run), 1:40)))))
+  dir <- measured(list(start = nmath(1), examples = nmath(20), tests = nmath(30)), files = c("src/main/arithmetic.c", "src/nmath/fround.c"))
+  expect_identical(faults_of(dir), "R 1.3.1: it has no compiled code of src/main")
+  mva <- lapply(list(start = 1, examples = 20, tests = 30), function(n) c("@@OBJ src/library/mva/src", report("dblcen.c", stats::setNames(as.integer(1:40 <= n), 1:40))))
+  expect_match(faults_of(measured(mva, code = list(list(base = c(1, 20, 30), mva = c(1, 20, 30))))), "it has no compiled code of src/main", fixed = TRUE, all = FALSE)
+  # A package with compiled code has R code too, and so has one whose source has files of it.
+  both <- function(run) c("@@OBJ src/main", report("arithmetic.c", stats::setNames(as.integer(1:40 <= run), 1:40)), "@@OBJ src/library/mva/src", report("dblcen.c", "5" = 1))
+  dir <- measured(list(start = both(1), examples = both(20), tests = both(30)))
+  expect_identical(faults_of(dir), "R 1.3.1: its R code: it has none of mva")
+  write(c("src/library/eda/R/line.R", "src/library/datasets/R/zzz.R"), file.path(dir, "files.txt"), append = TRUE)
+  expect_identical(faults_of(dir), "R 1.3.1: its R code: it has none of eda, mva")
+  # The lines of the R code and the sums made of them are of one count.
+  dir <- sound()
+  path <- file.path(dir, "r-code", "lines.tsv.gz")
+  lines <- utils::read.delim(path)
+  utils::write.table(lines[1:25, ], gzfile(path), sep = "\t", quote = FALSE, row.names = FALSE)
+  expect_identical(faults_of(dir), "R 1.3.1: its R code: its lines and the sums made of them differ for base")
+})
+
 test_that("a package that neither examples nor tests run is a fault, unless config.R says why", {
   lines <- function(run) c("@@OBJ src/main", report("arithmetic.c", stats::setNames(as.integer(1:40 <= run), 1:40)),
                            "@@OBJ src/library/mva/src", report("dblcen.c", "5" = 0, "6" = 0))
   runs <- list(start = lines(1), examples = lines(20), tests = lines(30))
-  expect_match(faults_of(measured(runs)), "R 1.3.1: neither its examples nor its tests ran a line of mva", fixed = TRUE)
+  code <- function(package) list(stats::setNames(list(c(1, 20, 30), c(1, 20, 30)), c("base", package)))
+  expect_match(faults_of(measured(runs, code = code("mva"))), "R 1.3.1: neither its examples nor its tests ran a line of mva", fixed = TRUE)
   faults <- function(release) {
     dir <- measured(runs, facts = c("system\tgcov\tgcov 4.3.2", "system\tlocale\tC", "system\timage\tabc", paste0("system\tversion\t", sub("-.*$", "", release)),
-                                    "examples\tbase\tok", "tests\tall\tfunsets"))
+                                    "examples\tbase\tok", "tests\tall\tfunsets"), code = code("mva"))
     faults_of(dir, release)
   }
   expect_identical(faults("0.61.3"), character())
@@ -347,7 +390,7 @@ test_that("a package that neither examples nor tests run is a fault, unless conf
   runs <- lapply(runs, sub, pattern = "library/mva/src", replacement = "library/eda/src")
   eda <- function(release) {
     dir <- measured(runs, facts = c("system\tgcov\tgcov 4.3.2", "system\tlocale\tC", "system\tversion\t0.50", "examples\tbase\tok", "tests\tall\tfunsets"),
-                    files = c("src/main/arithmetic.c", "src/library/eda/src/dblcen.c"))
+                    files = c("src/main/arithmetic.c", "src/library/eda/src/dblcen.c"), code = code("eda"))
     faults_of(dir, release)
   }
   expect_identical(eda("0.50-a1"), character())
@@ -368,6 +411,7 @@ test_that("a package whose C code was not built is a fault", {
   # R 1.1 to 1.4.1 look for Tk's headers where Debian doesn't have them, and go on without tcltk.
   dir <- sound()
   cat("src/library/tcltk/src/tcltk.c\nsrc/library/tcltk/src/tcltk.h\nsrc/library/ts/R/ts.R\n", file = file.path(dir, "files.txt"), append = TRUE)
+  r_code_kept(dir, list(base = c(1, 20, 30), tcltk = c(1, 20, 30), ts = c(1, 20, 30)))
   expect_match(faults_of(dir), "R 1.3.1: its build left out the compiled code of tcltk", fixed = TRUE)
   expect_length(faults_of(dir), 1L)
 })

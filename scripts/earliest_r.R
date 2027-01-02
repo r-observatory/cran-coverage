@@ -97,7 +97,8 @@ earliest_r_read_gcov <- function(path, shipped) {
 
 #' Every line of a release's compiled code that belongs to a package, with a column for each run in `dir` that says
 #' whether it ran there: start, examples, tests and recommended. The lines of all runs together are the lines counted, so
-#' that the shares by examples, by tests and by either are of the same ones.
+#' that the shares by examples, by tests and by either are of the same ones. The attribute `named` has how many lines each
+#' run's text names: all of them, when it is whole.
 earliest_r_lines <- function(dir, release) {
   shipped <- readLines(file.path(dir, "files.txt"), warn = FALSE)
   runs <- c("start", "examples", "tests", "recommended")
@@ -111,7 +112,7 @@ earliest_r_lines <- function(dir, release) {
   if (length(lost)) {
     stop("R ", release, " has compiled code of a package that is not listed: ", paste(lost, collapse = ", "), call. = FALSE)
   }
-  all[!is.na(all$package), ]
+  structure(all[!is.na(all$package), ], named = c(vapply(read, nrow, 0L), all = nrow(all)))
 }
 
 #' What a release's measuring noted in facts.tsv: a kind, a name and a value each.
@@ -140,17 +141,21 @@ earliest_r_steps <- function(dir) utils::read.table(file.path(dir, "steps.tsv"),
 earliest_r_failed <- function(facts, steps = NULL) {
   named <- function(kind) facts$name[facts$kind == kind]
   own <- facts$kind == "own-failed"
-  checks <- if (!is.null(steps)) setdiff(steps$step[grepl("^check-", steps$step) & steps$code != 0L], character())
-  checks <- intersect(sub("^check-", "", checks), c(BASE_R_PACKAGES, EARLIEST_R_GONE))
   unique(c(sub("^tests/", "", named("failed")),
            sprintf("examples of %s", facts$name[facts$kind == "examples" & grepl("^stopped", facts$value)]),
            sprintf("%s of %s", sub(":.*$", "", facts$value[own]), facts$name[own]),
-           sprintf("check of %s", c(named("recommended-failed"), checks))))
+           sprintf("check of %s", c(named("recommended-failed"), if (!is.null(steps)) earliest_r_failed_checks(steps)))))
+}
+
+#' R's own packages whose check failed, by the `steps` of the build with counters.
+earliest_r_failed_checks <- function(steps) {
+  failed <- steps$step[grepl("^check-", steps$step) & steps$code != 0L]
+  intersect(sub("^check-", "", failed), c(BASE_R_PACKAGES, EARLIEST_R_GONE))
 }
 
 #' One row per package with code of its own, for coverage_summary, of the release measured in `dir`, its `file` and
 #' `func` rows for the R code, and what they are made of: the lines of compiled code, the facts and the steps, all of the
-#' R code in `code`, and the packages whose compiled code R's build left out.
+#' R code in `code`, the packages whose compiled code R's build left out, and those whose R code has no counts.
 #'
 #' The folder r-code has the R code's. covr's share of a package's lines is of both kinds of code together, so this one is
 #' too: R code as covr counts it, and the lines of compiled code that it takes into a share. A package without compiled
@@ -180,7 +185,7 @@ earliest_r_rows <- function(dir, release) {
     tested <- tests[of]
     either <- if (has_tests) examples | tested else examples
     r <- code$packages[match(p, code$packages$package), ]
-    # A package with compiled code alone.
+    # A package with compiled code alone, which earliest_r_faults() refuses.
     if (is.na(r$package)) r[c("lines_total", "examples_covered", "either_covered", "expr_total", if (has_tests) c("tests_covered", "expr_covered"))] <- 0L
     share <- function(covered, run) pct(covered + sum(run & in_share[of]), r$lines_total + sum(in_share[of]))
     failed <- function(facts) c(examples = any(facts$kind == "examples" & facts$name == p & grepl("^stopped", facts$value)),
@@ -188,6 +193,9 @@ earliest_r_rows <- function(dir, release) {
     plain <- failed(facts)
     counted <- failed(code$facts)
     any_failed <- plain | counted
+    reason <- c(if (any(any_failed)) sprintf("R's %s failed for %s%s", paste(names(any_failed)[any_failed], collapse = " and "), p,
+                                             if (any(plain)) "" else ", with counters in R's source and not without"),
+                if (p %in% earliest_r_failed_checks(code$steps)) sprintf("R's check of %s failed; it is run with counters in R's source alone", p))
     pages <- as.integer(strsplit(fact("pages", p), " of ", fixed = TRUE)[[1]])
     data.frame(
       package = p, version = release, catalogue = "r", r_version = release, covr_version = NA_character_,
@@ -205,15 +213,17 @@ earliest_r_rows <- function(dir, release) {
       example_pages = pages[2], example_pages_ok = pages[1],
       coverage_tests_pct = if (has_tests) share(r$tests_covered, tested) else NA_real_,
       coverage_examples_pct = share(r$examples_covered, examples), coverage_vignettes_pct = NA_real_, functions_not_measured = NA_integer_,
-      covr_status = if (any(any_failed)) "test_error" else "ok", tests_passed = !any(any_failed),
-      fail_reason = if (any(any_failed)) sprintf("R's %s failed for %s%s", paste(names(any_failed)[any_failed], collapse = " and "), p,
-                                                 if (any(plain)) "" else ", with counters in R's source and not without") else NA_character_,
+      covr_status = if (length(reason)) "test_error" else "ok", tests_passed = !length(reason),
+      fail_reason = if (length(reason)) paste(reason, collapse = "; ") else NA_character_,
       attempts = 1L, run_seconds = as.numeric(sum(steps$seconds) + sum(code$steps$seconds)), stringsAsFactors = FALSE)
   })
   tagged <- function(d) if (!is.null(d)) cbind(d["package"], version = release, d[names(d) != "package"])
-  has_code <- grep("^src/library/[^/]+/src(-c)?/.*[.](c|cc|f)$", readLines(file.path(dir, "files.txt"), warn = FALSE), value = TRUE)
+  shipped <- readLines(file.path(dir, "files.txt"), warn = FALSE)
+  with_files <- function(pattern) intersect(sub("^src/library/([^/]+)/.*$", "\\1", grep(pattern, shipped, value = TRUE)), c(BASE_R_PACKAGES, EARLIEST_R_GONE))
   list(summary = do.call(rbind, rows), file = tagged(code$files), func = tagged(code$functions), lines = lines, facts = facts, steps = steps, code = code,
-       not_built = setdiff(sub("^src/library/([^/]+)/.*$", "\\1", has_code), lines$package))
+       not_built = setdiff(with_files("^src/library/[^/]+/src(-c)?/.*[.](c|cc|f)$"), lines$package),
+       # The one file of R code in datasets has no function.
+       no_r_code = setdiff(c(with_files("^src/library/[^/]+/(R|funs)/"), unique(lines$package)), c(code$packages$package, "datasets")))
 }
 
 #' Why the measured `release` must not be published, as text, or nothing. `x` is from earliest_r_rows(). What holds for the
@@ -248,10 +258,36 @@ earliest_r_faults <- function(x, release) {
   image <- function(facts) facts$value[facts$kind == "system" & facts$name == "image"]
   faults <- c(
     one(x$facts, x$steps, x$lines, "compiled"),
+    earliest_r_cut_off(x$lines),
     if (length(x$not_built)) paste("its build left out the compiled code of", paste(x$not_built, collapse = ", ")),
-    sprintf("its R code: %s", c(one(x$code$facts, x$code$steps, x$code$lines, "R"), earliest_r_not_counted(x$code))),
+    sprintf("its R code: %s", c(one(x$code$facts, x$code$steps, x$code$lines, "R"), if (length(x$no_r_code)) paste("it has none of", paste(x$no_r_code, collapse = ", ")),
+                                 earliest_r_sums(x$code), earliest_r_not_counted(x$code))),
     if (!identical(image(x$facts), image(x$code$facts))) "its compiled code and its R code were measured in two images")
   if (length(faults)) sprintf("R %s: %s", release, unname(faults)) else character()
+}
+
+#' Says it when gcov's text of a run ends before its time, or has nothing of R's main folder. Every run names all lines that
+#' can run: in one release alone a single line of 173,165 is missing in two of them.
+earliest_r_cut_off <- function(lines) {
+  named <- attr(lines, "named")
+  short <- setdiff(names(named)[named < 0.999 * named[["all"]]], "all")
+  c(sprintf("its counts of the %s have %d of the %d lines that can run", short, named[short], named[["all"]]),
+    if (!any(startsWith(lines$file, "src/main/"))) "it has no compiled code of src/main")
+}
+
+#' Says it when the lines of R code in `code` don't give the sums that are beside them, by package, file and function.
+earliest_r_sums <- function(code) {
+  p <- code$packages
+  of <- function(run, by = code$lines$package) as.integer(tapply(run, factor(by, p$package), sum, default = 0L))
+  # From 2.0.0 on the tests are those with the checks of R's own packages.
+  tests <- c(code$lines[["packages"]], if (is.null(code$lines[["packages"]])) code$lines$tests)
+  same <- of(rep(1L, nrow(code$lines))) == p$lines_total & of(code$lines$examples) == p$examples_covered
+  same <- same & of(if (is.null(tests)) code$lines$examples else code$lines$examples | tests) == p$either_covered
+  if (!is.null(tests)) {
+    same <- same & of(tests) == p$tests_covered & of(code$files$lines_total, code$files$package) == p$lines_total &
+      of(code$files$lines_covered, code$files$package) == p$tests_covered & p$package %in% code$functions$package
+  }
+  if (!all(same)) paste("its lines and the sums made of them differ for", paste(p$package[!same], collapse = ", "))
 }
 
 #' Says it when more than a hundredth of a package's lines of R code have a counter and are not in the count, as their
