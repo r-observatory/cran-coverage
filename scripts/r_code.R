@@ -322,13 +322,18 @@ r_code_files <- function(source_dir) {
   packages <- setdiff(list.files(library), c(R_CODE_NO_PACKAGE, list.files(library, "[.](in|win)$"), "Makefile"))
   files <- lapply(stats::setNames(nm = packages), function(p) {
     dir <- file.path(library, p)
-    # R 0.49's own folder funs holds a file for each function, without an extension.
-    c(if (dir.exists(file.path(dir, "funs"))) file.path("funs", sort(list.files(file.path(dir, "funs"), "^[a-z]"), method = "radix")),
-      if (dir.exists(file.path(dir, "R"))) c(file.path("R", sort(list.files(file.path(dir, "R"), "[.]R$"), method = "radix")),
-                                             file.path("R/unix", sort(list.files(file.path(dir, "R/unix"), "[.]R$"), method = "radix"))))
+    here <- function(folder, pattern) {
+      found <- sort(list.files(file.path(dir, folder), pattern), method = "radix")
+      if (length(found)) file.path(folder, found)
+    }
+    with_ending <- c(here("R", "[.]R$"), here("R/unix", "[.]R$"))
+    if (length(with_ending)) return(with_ending)
+    # Up to 0.50-a4 the folder is funs, and up to 0.61.3 its files have no ending. One of them is for each system.
+    found <- c(here("funs", "^[a-z]"), here("R", "^[a-z]"))
+    found[!grepl("~$|[.](orig|bak)$|/system[.](?!unix$)", found, perl = TRUE)]
   })
   # The second is for an R without Tcl.
-  files <- lapply(files, function(f) f[!grepl("/$", f) & f != "R/unix/zzzstub.R"])
+  files <- lapply(files, function(f) f[f != "R/unix/zzzstub.R"])
   files[lengths(files) > 0L]
 }
 

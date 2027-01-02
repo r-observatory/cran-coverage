@@ -192,3 +192,16 @@ test_that("a run's counts give the lines that ran, and a function that is gone o
   expect_message(lines <- r_code_all_lines(counters, dir, dir), "1 counters are in 1 functions .*: stats g")
   expect_identical(lines$line, c(2L, 3L, 4L, 1L))
 })
+
+test_that("the files are those that the build joins, in each layout that R's source has had", {
+  dir <- withr::local_tempdir()
+  for (f in c("base/R/b.R", "base/R/B.R", "base/R/unix/u.R", "base/R/windows/w.R", "tcltk/R/unix/zzz.R", "tcltk/R/unix/zzzstub.R", "eda/funs/line", "mva/R/dist",
+              "mva/R/dist~", "mva/R/system.unix", "mva/R/system.win", "profile/Common.R", "datasets/R/zzz.R", "Recommended/x.tgz", "Makefile.in")) {
+    dir.create(dirname(file.path(dir, "src/library", f)), recursive = TRUE, showWarnings = FALSE)
+    file.create(file.path(dir, "src/library", f))
+  }
+  # B.R and b.R are one file on a Mac.
+  files <- r_code_files(dir)
+  expect_setequal(tolower(files$base), c("r/b.r", "r/unix/u.r"))
+  expect_identical(files[sort(names(files)) != "base"], list(eda = "funs/line", mva = c("R/dist", "R/system.unix"), tcltk = "R/unix/zzz.R"))
+})
