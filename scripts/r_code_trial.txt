@@ -1,0 +1,2 @@
+# The releases that the trial measures on the next push that changes this file: release, archive below src/base, its sha256.
+3.0.0 R-3/R-3.0.0.tar.gz dd65c24f1497610f3ff16008da99b4f52286d6424fbd61f08037c4f10f57ff16

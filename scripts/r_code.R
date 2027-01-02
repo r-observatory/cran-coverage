@@ -384,3 +384,51 @@ r_code_lines <- function(counters, counts, texts) {
   lines <- lines[order(match(lines$filename, used), lines$line), ]
   data.frame(file = lines$filename, line = as.integer(lines$line), run = lines$value > 0, row.names = NULL, stringsAsFactors = FALSE)
 }
+
+#' The numbers of the counters after a run, from the file of 8 bytes each that scripts/earliest_r.sh leaves. Only whether
+#' one is 0 matters here, and that is exact.
+r_code_counts <- function(path, n) {
+  bytes <- matrix(as.integer(readBin(path, "raw", file.size(path))), nrow = 8L)
+  if (ncol(bytes) != n) stop(path, " has ", ncol(bytes), " numbers, and there are ", n, " counters", call. = FALSE)
+  colSums(bytes * 256^(0:7))
+}
+
+#' Every line of R code of a release's packages and whether it ran in each run in `out`: start, examples, tests,
+#' recommended and packages. Each of the last three has the ones before it in it. Functions that are gone once R is built,
+#' by out/names.tsv, are left out. `kept` has the files as they were.
+r_code_all_lines <- function(counters, out, kept) {
+  runs <- c("start", "examples", "tests", "recommended", "packages")
+  runs <- runs[file.exists(file.path(out, paste0("counts-", runs)))]
+  counts <- lapply(stats::setNames(nm = runs), function(r) r_code_counts(file.path(out, paste0("counts-", r)), nrow(counters)))
+  there <- file.path(out, "names.tsv")
+  if (file.exists(there)) {
+    there <- strsplit(readLines(there, warn = FALSE), "\t", fixed = TRUE)
+    known <- vapply(there, `[`, "", 1L)
+    there <- vapply(there, paste, "", collapse = "\t")
+    gone <- counters$package %in% known & !grepl(" ", counters$functions, fixed = TRUE) & !paste(counters$package, counters$functions, sep = "\t") %in% there
+    missing <- unique(paste(counters$package, counters$functions)[gone])
+    message(sum(gone), " counters are in ", length(missing), " functions that are gone once R is built: ", paste(missing, collapse = ", "))
+  } else {
+    gone <- logical(nrow(counters))
+    message("no list of the functions that are there once R is built")
+  }
+  one <- function(p) {
+    of <- which(counters$package == p & !gone)
+    if (!length(of)) return()
+    files <- unique(counters$file[of])
+    texts <- lapply(stats::setNames(file.path(kept, p, files), files), r_code_read)
+    got <- lapply(counts, function(count) r_code_lines(counters[of, ], count[of], texts))
+    data.frame(package = p, got[[1]][c("file", "line")], lapply(got, `[[`, "run"), stringsAsFactors = FALSE)
+  }
+  do.call(rbind, parallel::mclapply(unique(counters$package), one, mc.cores = min(4L, parallel::detectCores())))
+}
+
+#' A table in Markdown of a release's packages: lines of R code, and the share that its examples, its tests and either ran.
+r_code_table <- function(lines, release) {
+  last <- utils::tail(intersect(c("tests", "recommended", "packages"), names(lines)), 1L)
+  tests <- if (length(last)) lines[[last]]
+  pct <- function(run) if (is.null(run)) "" else sprintf("%.1f", 100 * mean(run))
+  row <- function(name, of) sprintf("| %s | %d | %s | %s | %s |", name, sum(of), pct(lines$examples[of]), pct(tests[of]), pct(if (!is.null(tests)) (lines$examples | tests)[of]))
+  c(sprintf("### R code of R %s", release), "", "| Package | Lines | Examples | Tests | Either |", "|---|---:|---:|---:|---:|",
+    row("all", rep(TRUE, nrow(lines))), vapply(unique(lines$package), function(p) row(p, lines$package == p), "", USE.NAMES = FALSE))
+}

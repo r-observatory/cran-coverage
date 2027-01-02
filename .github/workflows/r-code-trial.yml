@@ -1,0 +1,122 @@
+name: Trial, R code of R before 3.0.0
+# A trial on the branch trial-r-code-before-3, which publishes nothing: how much of R's own R code its tests and examples
+# run, before R 3.0.0. Each release of scripts/r_code_trial.txt is built from a source that has covr's counters in its R
+# code (scripts/r_code.R), in the image that earliest-r.yml measures in. Started by a push that changes that list.
+on:
+  push:
+    branches: [trial-r-code-before-3]
+    paths: [scripts/r_code_trial.txt]
+permissions:
+  contents: read
+env:
+  INTERNAL_TAG: internal-covr4
+  PACKAGE_SOURCE: ppm
+  PPM_SNAPSHOT: "2026-12-12"
+  TODAY: rocker/r2u:noble@sha256:cba79a1ae43bc489581624a88d70944e33038b7997c6d58776fc41073c275360
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      jobs: ${{ steps.plan.outputs.jobs }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - id: plan
+        run: |
+          set -euo pipefail
+          jobs=$(grep -v '^#' scripts/r_code_trial.txt | jq -Rnc '[inputs | select(length > 0) | split(" ") | {release: .[0], archive: .[1], sha256: .[2]}]')
+          echo "jobs=$jobs" | tee -a "$GITHUB_OUTPUT"
+
+  measure:
+    name: R ${{ matrix.release }}
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.jobs) }}
+    env:
+      R_VERSION: ${{ matrix.release }}
+      ARCHIVE: ${{ matrix.archive }}
+      SOURCE_SHA256: ${{ matrix.sha256 }}
+      GH_REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: R's source, as its sum says
+        run: |
+          set -euo pipefail
+          mkdir -p work/src work/out work/scripts
+          curl -fsSL --retry 3 --retry-all-errors -o R.tar.gz "https://cloud.r-project.org/src/base/$ARCHIVE"
+          echo "$SOURCE_SHA256  R.tar.gz" | sha256sum -c -
+          tar -xzf R.tar.gz -C work/src --strip-components=1
+          cp scripts/earliest_r*.sh scripts/earliest_r*.pl work/scripts/
+      - name: Today's R with covr
+        run: |
+          set -euo pipefail
+          docker run -d --name today -v "$PWD:/repo" -w /repo -e PACKAGE_SOURCE -e PPM_SNAPSHOT "$TODAY" sleep 1000000
+          docker exec today bash -c '
+            apt-get update -qq || true
+            apt-get install -y --no-install-recommends libcurl4-openssl-dev libssl-dev > /dev/null
+            Rscript -e "source(\"scripts/config.R\"); source(\"scripts/coverage.R\"); use_ppm_source(); install.packages(\"covr\", quiet = TRUE); stopifnot(packageVersion(\"covr\") == \"4.1.0\")"'
+      - name: Counters in the source
+        run: docker exec today Rscript scripts/r_code_run.R mark "$R_VERSION" work
+      - name: The image, as the sum in config.R says
+        run: |
+          set -euo pipefail
+          mkdir -p image
+          want=$(sed -n 's/^EARLIEST_R_IMAGE_SHA256 <- "\(.*\)"$/\1/p' scripts/config.R)
+          for i in 1 2 3; do
+            if gh release download "$INTERNAL_TAG" --pattern earliest-r-image.tar.zst --dir image --clobber; then break; fi
+            sleep $((i * 30))
+          done
+          echo "$want  image/earliest-r-image.tar.zst" | sha256sum -c -
+          zstd -dcq image/earliest-r-image.tar.zst | docker load
+          rm -f image/earliest-r-image.tar.zst
+          echo "IMAGE_SHA256=$want" >> "$GITHUB_ENV"
+      - name: Start Debian 5, without a network
+        run: |
+          set -euo pipefail
+          sudo sysctl -w kernel.randomize_va_space=0
+          docker run -d --name old --network none -v "$PWD/work:/w" -e R_VERSION -e IMAGE_SHA256 -e R_CODE=1 earliest-r sleep 1000000
+          docker exec -d old Xvfb :99 -screen 0 1280x1024x24
+          echo "step=docker exec old bash /w/scripts/earliest_r.sh" >> "$GITHUB_ENV"
+      - name: Build R
+        timeout-minutes: 60
+        run: $step build
+      - name: R's examples
+        timeout-minutes: 40
+        run: $step examples
+      - name: R's tests
+        timeout-minutes: 60
+        run: $step tests
+      - name: The checks of R's recommended packages
+        timeout-minutes: 45
+        run: $step recommended
+      - name: The checks of R's own packages
+        timeout-minutes: 45
+        run: $step packages
+      - name: Lines of R code, and which of them ran
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          sudo chown -R "$(id -u)" work/out
+          docker exec today Rscript scripts/r_code_run.R lines "$R_VERSION" work | tee -a "$GITHUB_STEP_SUMMARY"
+          gzip -f work/out/counts-*
+      - name: Keep what was counted, and the logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: r-code-${{ matrix.release }}
+          path: work/out/
+          retention-days: 14
+          if-no-files-found: ignore

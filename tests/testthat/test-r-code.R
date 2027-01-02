@@ -164,3 +164,31 @@ test_that("the counter goes into the table of R's own functions, once", {
   expect_match(new, "^#include <sys/mman.h>")
   expect_error(r_code_primitive("FUNTAB R_FunTab[] =\n", "static int x;\n"), "proc.time")
 })
+
+test_that("a run's counts give the lines that ran, and a function that is gone once R is built is left out", {
+  dir <- withr::local_tempdir()
+  files <- c("R/a.R" = "f <- function(x) {\n  x\n  if (x)\n    stop(x)\n}\ng <- function(x)\n  c(x)\n", "R/b.R" = "h <- function(x) { c(x); x }\n")
+  for (f in names(files)) {
+    dir.create(file.path(dir, "stats", "R"), recursive = TRUE, showWarnings = FALSE)
+    cat(files[[f]], file = file.path(dir, "stats", f))
+  }
+  counters <- r_code_package(as.list(files), "stats", "2.15.3")$counters
+  expect_identical(nrow(counters), 6L)
+  # 8 bytes a number, the lowest first: 1, 0, 256, 0, 2, 0.
+  write <- function(run, ...) writeBin(as.raw(unlist(lapply(c(...), function(n) c(n %% 256, n %/% 256, rep(0, 6))))), file.path(dir, paste0("counts-", run)))
+  write("start", 0, 0, 0, 0, 0, 0)
+  write("examples", 1, 256, 0, 0, 2, 0)
+  write("tests", 1, 1, 1, 1, 0, 0)
+  expect_identical(r_code_counts(file.path(dir, "counts-examples"), 6L), c(1, 256, 0, 0, 2, 0))
+  expect_error(r_code_counts(file.path(dir, "counts-examples"), 7L), "7 counters")
+  lines <- r_code_all_lines(counters, dir, dir)
+  expect_identical(lines$line, c(2L, 3L, 4L, 6L, 7L, 1L))
+  # Line 1 of b.R has an expression that the examples didn't run.
+  expect_identical(lines$examples, c(TRUE, TRUE, FALSE, FALSE, FALSE, FALSE))
+  expect_identical(lines$tests, c(TRUE, TRUE, TRUE, TRUE, TRUE, FALSE))
+  expect_false(any(lines$start))
+  expect_identical(r_code_table(lines, "2.15.3")[5:6], c("| all | 6 | 33.3 | 83.3 | 83.3 |", "| stats | 6 | 33.3 | 83.3 | 83.3 |"))
+  writeLines(c("stats\tf", "stats\th"), file.path(dir, "names.tsv"))
+  expect_message(lines <- r_code_all_lines(counters, dir, dir), "1 counters are in 1 functions .*: stats g")
+  expect_identical(lines$line, c(2L, 3L, 4L, 1L))
+})
