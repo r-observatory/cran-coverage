@@ -456,7 +456,8 @@ How a release is measured:
   3.0.0 on they are among the tests, for all code. From 2.0.0 to 2.15.3 they are for the
   R code, and the compiled code is measured without them. They would add 1.5 points
   to its share by tests in 2.0.0, 0.5 in 2.9.2 and 0.4 in 2.15.3. `line_pct` and
-  `expr_pct`, which are of both kinds of code, have them for the R code alone.
+  `expr_pct`, which are of both kinds of code, have them for the R code alone. A check
+  that fails is in that package's row, like a failed test.
 - **Whose code is whose.** As for the later releases, with the folders that R had
   then: `src/math`, `src/applc`, `src/appl.c` and `src/graphics` go to base as well.
   Up to 0.61.3 R came with the same code in Fortran and in C. Only the C was
@@ -472,9 +473,11 @@ How a release is measured:
 - **What stops a run.** For each of the two builds: a release whose R did no more than
   start; a package of which neither examples nor tests ran a line, unless
   `EARLIEST_R_NOT_RUN` in `scripts/config.R` has it with the reason; and a step that its
-  time limit ended. For the R code also a package of which more than 1 % of the lines
-  with a counter are not in the count, or the other way round. methods drops some
-  functions while it is built, and these are listed in `EARLIEST_R_ONLY_IN_SOURCE`. And a
+  time limit ended. So do counts that are cut off or lack R's main folder, `src/main`. For
+  the R code also a package without any counts, and one of which more than 1 % of the
+  lines with a counter are not in the count, or the other way round. methods drops or
+  replaces some functions while it is built, and these are listed in
+  `EARLIEST_R_ONLY_IN_SOURCE`. And a
   release that isn't one of the 89, or a row of R 3.0.0 or later, which would take the
   place of one of `base-r.yml`.
 - **The check.** With all 89, R 3.0.0 is measured this way too. The shares of its
