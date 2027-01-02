@@ -543,18 +543,16 @@ test_that("rows that lack a part of their figures don't reach the shard, whateve
   expect_identical(earliest_r_merge(earliest_r_run_db("1.0", none, run = "8"), shard), "1.0")
 })
 
-test_that("files and functions that a package no longer has go with its old rows", {
-  shard <- earliest_r_run_db(c("1.0", "1.1"))
-  run <- earliest_r_run_db("1.0", run = "8")
-  for (x in list(list(shard, "INSERT INTO coverage_file (package, version, file, lines_covered, lines_total, coverage_pct) VALUES ('base', '1.0', 'R/old.R', 1, 2, 50)"),
-                 list(shard, "INSERT INTO coverage_function (package, version, file, label, lines_covered, lines_total, coverage_pct) VALUES ('base', '1.0', 'R/old.R', 'old', 1, 2, 50)"))) {
-    con <- DBI::dbConnect(RSQLite::SQLite(), x[[1]])
-    DBI::dbExecute(con, x[[2]])
-    DBI::dbDisconnect(con)
-  }
+test_that("the rows of files and functions that a release no longer has go with its old rows", {
+  # R 0.62 came without tests, and has none of these.
+  shard <- earliest_r_run_db(c("0.62", "1.0"))
+  run <- earliest_r_run_db("0.62", run = "8")
+  con <- DBI::dbConnect(RSQLite::SQLite(), run)
+  for (t in c("coverage_file", "coverage_function")) DBI::dbExecute(con, paste("DELETE FROM", t))
+  DBI::dbDisconnect(con)
   earliest_r_merge(run, shard)
-  expect_identical(table_in(shard, "coverage_file")$file, c("R/a.R", "R/a.R"))
-  expect_false("old" %in% table_in(shard, "coverage_function")$label)
+  expect_identical(table_in(shard, "coverage_file")$version, "1.0")
+  expect_identical(table_in(shard, "coverage_function")$version, c("1.0", "1.0"))
 })
 
 test_that("the shard holds releases of one image alone, and never an older run's in place of a newer one's", {
