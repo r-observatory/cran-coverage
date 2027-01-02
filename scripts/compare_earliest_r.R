@@ -114,7 +114,7 @@ EARLIEST_R_CODE_LIMITS <- c(all = 1, package = 2, methods = 4)
     table(some, list(Release = key$version[some], Package = key$package[some])), "")
 }
 
-#' The tests that ended before their last line with exit code 0, as Markdown: those that a run `measured`, and of its releases
+#' The tests that R ran only in part with exit code 0, as Markdown: those that a run `measured`, and of its releases
 #' those that EARLIEST_R_CUT_SHORT has, with the reason.
 .earliest_r_cut_short <- function(measured) {
   known <- EARLIEST_R_CUT_SHORT[EARLIEST_R_CUT_SHORT$release %in% measured$version, ]
@@ -130,7 +130,7 @@ EARLIEST_R_CODE_LIMITS <- c(all = 1, package = 2, methods = 4)
 
 #' A run, for a look before it is published, as Markdown lines: what must be accepted, R 3.0.0 measured this way, each
 #' change of `points_all` points between two releases, or `points_package` for a package, the tests that fail only with
-#' counters, those that end too early, the tables of all releases and of each package, and the compiled code that was
+#' counters, those that were run only in part, the tables of all releases and of each package, and the compiled code that was
 #' measured again.
 #'
 #' `run` and `check` are lists as .earliest_r_read() gives them, `published` the rows of R 3.0.0's shard, and `was` those of
@@ -175,7 +175,7 @@ earliest_r_compare <- function(run, check = NULL, published = NULL, was = NULL, 
           "## Changes to explain", "", "### R code", "", changes(code), "### Compiled code", "", changes(compiled),
           "## What fails only with counters in the R code", "",
           if (nrow(only)) sprintf("- R %s: %s.", only$version, only$failed_with_counters) else "Nothing.", "",
-          "## Tests that ended before their last line, with exit code 0", "", .earliest_r_cut_short(run$measured), "",
+          "## Tests that R ran only in part, with exit code 0", "", .earliest_r_cut_short(run$measured), "",
           "## All packages together", "", "### R code", "", code[[1]]$table, "", "### Compiled code", "", compiled[[1]]$table, "",
           if (!is.null(was)) .earliest_r_was_and_now(was, rows),
           "## Each package", "",

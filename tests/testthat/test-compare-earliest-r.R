@@ -175,8 +175,8 @@ test_that("compiled code that was measured again stands beside what is published
   expect_false(any(grepl("accept|as published", earliest_r_compare(run_of(was), was = was[0, ]))))
 })
 
-test_that("a test that ended before its last line with exit code 0 is named, with the reason where it is known", {
-  title <- "## Tests that ended before their last line, with exit code 0"
+test_that("a test that R ran only in part with exit code 0 is named, with the reason where it is known", {
+  title <- "## Tests that R ran only in part, with exit code 0"
   at <- function(...) grep("^- ", section(earliest_r_compare(run_of(...)), title), value = TRUE)
   rows <- "0.90 base 100 50 50 60\n0.99 base 100 50 50 60"
   why <- EARLIEST_R_CUT_SHORT$why[EARLIEST_R_CUT_SHORT$release == "0.90"]

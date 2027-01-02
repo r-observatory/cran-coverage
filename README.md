@@ -452,14 +452,15 @@ How a release is measured:
   alone. R 0.49 to 0.62 came without tests, and their figures for tests are empty. The
   archive of 0.62 also lacks the two files by which R joins its examples. Those of
   0.62.1 do it for 0.62's own help pages.
-- **A test that ends too early.** In 0.90 and 0.90.1 R's test `no-segfault` doesn't
-  reach its end, and its exit code is 0: it calls each function with nothing, with
-  `NULL` and the like, and `read.fwf(NULL, NULL)` starts a Perl script without a file,
-  which reads the rest of the test as its own input. So the functions of base that come
-  after it in the alphabet, and those of all other packages, are not called. R 0.99
-  leaves `read.fwf` out of this test. This is part of the reason why the share by tests is
-  lower before 0.99. R writes out each line of a test that it reads, so a run knows such
-  a test by its last line, which is missing. The summary names it.
+- **A test that is run only in part.** In 0.90 and 0.90.1 R leaves out a large part of
+  its test `no-segfault`, and the exit code is 0: it calls each function with nothing,
+  with `NULL` and the like, and `read.fwf(NULL, NULL)` starts a Perl script without a
+  file, which reads nearly all of the rest of the test as its own input. So the functions
+  of base that come after it in the alphabet, and those of all other packages, are not
+  called. R 0.99 leaves `read.fwf` out of this test. This is part of the reason why the
+  share by tests is lower before 0.99. R writes out each line of a test that it reads. So
+  a run knows such a test when its last line is missing there, or 50 lines in a row. The
+  summary names it.
 - **The checks of R's own packages**, such as those in `src/library/stats/tests`. From
   3.0.0 on they are among the tests, for all code. From 2.0.0 to 2.15.3 they are for the
   R code, and the compiled code is measured without them. They would add 1.5 points

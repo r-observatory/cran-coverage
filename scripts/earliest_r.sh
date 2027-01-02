@@ -70,13 +70,28 @@ forget() {
     find $B -name '*.gcda' -print0 | xargs -0 rm -f
   fi
 }
-# whole <name> <test.R> <its output>: R can end in the middle of a test with code 0, when the test starts a program that reads
-# the rest of it. It writes out all that it reads after the prompt, so that the test's last line is missing then. This notes
-# it, with the last lines that are there.
+# whole <name> <test.R> <its output>: R can leave out a part of a test and end with code 0, when the test starts a program that
+# reads it instead. R writes out all that it reads after the prompt, so that those lines are missing then. This notes it when the
+# test's last line is, with the last lines that are there, or when 50 are in a row, of the lines that the test has only once. In
+# the output that R saved of its own tests, from 0.63 to 2.15.3, no more than 12 are.
 whole() {
   local last
   last=$(LC_ALL=C grep -a '[^[:space:]]' "$2" | tail -n 1 | tr -d '\r')
-  if [ -z "$last" ] || LC_ALL=C grep -a -q -F -e "> $last" -e "+ $last" "$3"; then return; fi
+  if [ -z "$last" ]; then return; fi
+  if LC_ALL=C grep -a -q -F -e "> $last" -e "+ $last" "$3"; then
+    last=$(LC_ALL=C awk '
+      { sub(/\r$/, ""); sub(/[ \t]+$/, "") }
+      FNR == 1 { file++ }
+      file == 1 { if ($0 ~ /^[>+] /) said[substr($0, 3)] = 1; next }
+      !/[^ \t]/ { next }
+      file == 2 { times[$0]++; next }
+      times[$0] > 1 { next }
+      $0 in said { n = 0; next }
+      { if (!n++) from = $0; if (n > most) { most = n; first = from } }
+      END { if (most >= 50) print most " lines in a row, from " first " on" }' "$3" "$2" "$2" | tr '\t' ' ' | cut -c1-200)
+    if [ -n "$last" ]; then fact cut-short "$1" "$last"; fi
+    return
+  fi
   fact cut-short "$1" "after $(LC_ALL=C sed -n 's/^[>+] \(.*[^[:space:]]\).*/\1/p' "$3" | tail -n 5 | tr '\t' ' ' | LC_ALL=C awk '{ printf "%s%s", s, $0; s = "; " }' | cut -c1-200)"
 }
 why() { LC_ALL=C grep -a -m1 -A2 -E '^Error|Execution halted|[Ss]egfault|Alarm clock' "$1" | tr '\n\t' '  ' | cut -c1-260; }
