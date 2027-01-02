@@ -224,8 +224,12 @@ test_that("of code for one system only, the branch for Linux counts", {
 
 test_that("R starts with as much more memory as its counters take", {
   text <- "#ifndef R_NSIZE\n#define\tR_NSIZE\t\t200000L\t\t/* number of cons cells */\n#endif\n#define\tR_VSIZE\t\t2000000L\t/* vector heap size in bytes */\n"
-  expect_identical(r_code_memory(text, 1000L), "#ifndef R_NSIZE\n#define\tR_NSIZE\t\t206000L\t\t/* number of cons cells */\n#endif\n#define\tR_VSIZE\t\t2032000L\t/* vector heap size in bytes */\n")
-  expect_error(r_code_memory("x", 1L), "R_NSIZE")
+  expect_identical(r_code_memory(text, 1000L, "1.2"), "#ifndef R_NSIZE\n#define\tR_NSIZE\t\t206000L\t\t/* number of cons cells */\n#endif\n#define\tR_VSIZE\t\t2032000L\t/* vector heap size in bytes */\n")
+  # Before 1.2.0 it can't grow, and gets so much that it is hardly ever cleared.
+  for (release in c("0.49", "0.50-a4", "1.0", "1.1.1")) {
+    expect_match(r_code_memory(text, 1000L, release), "R_NSIZE\t\t10000000L.*R_VSIZE\t\t500000000L")
+  }
+  expect_error(r_code_memory("x", 1L, "1.2"), "R_NSIZE")
 })
 
 test_that("earliest_r.sh has each of its steps once, and takes the counters' numbers from the functions that are there", {

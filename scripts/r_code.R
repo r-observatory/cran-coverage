@@ -367,7 +367,7 @@ r_code_release <- function(source_dir, release, code) {
   names_c <- file.path(source_dir, "src", "main", "names.c")
   write(r_code_primitive(r_code_read(names_c), code), names_c)
   memory <- file.path(source_dir, "src", "include", "Defn.h")
-  write(r_code_memory(r_code_read(memory), first), memory)
+  write(r_code_memory(r_code_read(memory), first, release), memory)
   do.call(rbind, unname(all))
 }
 
@@ -453,14 +453,18 @@ r_code_table <- function(lines, release) {
     row("all", rep(TRUE, nrow(lines))), vapply(unique(lines$package), function(p) row(p, lines$package == p), "", USE.NAMES = FALSE))
 }
 
-#' Defn.h, with as much more memory for R to start with as `n` counters take: about 6 cells each, and 32 bytes. The memory
-#' of R before 1.2.0 doesn't grow, so that with counters R would clear it more often. That hurts, as some C code of that
-#' time doesn't protect all that it still needs.
-r_code_memory <- function(text, n) {
-  for (more in list(c("R_NSIZE", 6), c("R_VSIZE", 32))) {
-    line <- regmatches(text, regexec(paste0("(#define[ \t]+", more[1], "[ \t]+)([0-9]+)(L)"), text))[[1]]
+#' Defn.h, with more memory for R to start with. From 1.2.0 on, as much more as `n` counters take: about 6 cells each, and 32
+#' bytes. Before that R's memory doesn't grow. R clears it when it is full, and its C code of that time doesn't protect all
+#' that it still needs, so that an object is lost at a time that depends on all that ran before: R 1.0.0's test no-segfault,
+#' which calls every function, ended early in one run and not in another. With 10 million cells and 500 MB it hardly ever
+#' clears its memory. R 1.0.0 allows 20 million cells, and its tests ask for twice what it starts with.
+r_code_memory <- function(text, n, release) {
+  fixed <- numeric_version(sub("-.*$", "", release)) < "1.2.0"
+  for (more in list(c("R_NSIZE", 6, 1e7), c("R_VSIZE", 32, 5e8))) {
+    line <- regmatches(text, regexec(paste0("(#define[ \t]+", more[1], "[ \t]+)([0-9]+)(L?)"), text))[[1]]
     if (length(line) != 4L) stop("Defn.h does not define ", more[1], call. = FALSE)
-    text <- sub(line[1], paste0(line[2], format(as.numeric(line[3]) + n * as.numeric(more[2]), scientific = FALSE), line[4]), text, fixed = TRUE)
+    size <- if (fixed) as.numeric(more[3]) else as.numeric(line[3]) + n * as.numeric(more[2])
+    text <- sub(line[1], paste0(line[2], format(size, scientific = FALSE), line[4]), text, fixed = TRUE)
   }
   text
 }
