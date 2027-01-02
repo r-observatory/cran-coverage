@@ -122,7 +122,7 @@ EARLIEST_R_NOT_RUN <- data.frame(
   code = c("compiled", "compiled", "R", "R", "R", rep("R", 7)),
   package = c("mva", "eda", "mva", "eda", "stepfun", "ctest", "lqs", "mle", "modreg", "mva", "nls", "stepfun"),
   first = c("0.49", "0.49", "0.49", "0.49", "0.60", rep("1.9.0", 7)),
-  last = c("0.61.3", "0.50-a1", "0.61.3", "0.50-a1", "0.62", rep("1.9.1", 7)),
+  last = c("0.61.3", "0.50-a1", "0.61.3", "0.50-a1", "0.62.4", rep("1.9.1", 7)),
   why = c(rep("up to 0.62.4 R runs the examples of base's help pages alone, and none of them uses it", 5),
           rep("it is empty but for a few lines that say where its code went", 7)), stringsAsFactors = FALSE)
 # Functions that are in the source and that a package drops or replaces while R is built, so that covr doesn't count them

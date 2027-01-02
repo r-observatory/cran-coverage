@@ -330,9 +330,9 @@ test_that("R's two tests that look at R's own functions know the counters", {
   changed <- readLines(basics)
   expect_identical(changed[1:2], simple[1:2])
   seen <- parse(text = sub("^ *compiler:::is.simpleInternal[(](.*)[)]{4}$", "\\1", changed[3]))[[1]]
-  looked_at <- function(f) utils::removeSource(eval(seen, list(f = "f", get = function(...) f)))
-  expect_identical(body(looked_at(function(x) {.COUNT(7); .Internal(pgamma(x))})), quote({.Internal(pgamma(x))}))
-  expect_identical(body(looked_at(function(x) .Internal(pgamma(x)))), quote(.Internal(pgamma(x))))
+  looked_at <- function(f) deparse(body(eval(seen, list(f = "f", get = function(...) f))))
+  expect_identical(looked_at(function(x) {.COUNT(7); .Internal(pgamma(x))}), c("{", "    .Internal(pgamma(x))", "}"))
+  expect_identical(looked_at(function(x) .Internal(pgamma(x))), ".Internal(pgamma(x))")
   # R 2.5 writes it with two colons, and R 3.0.0 doesn't ask it of stats.
   writeLines(sub(":::", "::", as_it_is), primitives)
   writeLines("# none", basics)
