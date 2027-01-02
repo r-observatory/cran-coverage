@@ -470,8 +470,9 @@ r_code_there <- function(path) {
 
 #' Which counters are in functions that are gone once R is built: covr counts those that are `there` then. The package
 #' methods renames functions while it is built, so that one without its name is still there when its counters are, and the
-#' one whose name it took is gone. So is one whose name has code without any counter, which is from another file. Methods and
-#' functions in lists have no name to look for, and count as there.
+#' one whose name it took is gone. So is one whose name has code without any of its counters: that is from another file, or
+#' another function of methods made it, as with asMethodDefinition. Methods and functions in lists have no name to look for,
+#' and count as there.
 r_code_gone <- function(counters, there) {
   names <- paste(there$package, there$name, sep = "\t")
   own <- paste(counters$package, counters$functions, sep = "\t")
@@ -482,7 +483,9 @@ r_code_gone <- function(counters, there) {
     from <- intersect(own[match(there$ids[[i]], counters$id)], renamed)
     if (length(from)) gone <- gone | (own == names[i] & !counters$id %in% there$ids[[i]])
   }
-  gone | (own %in% names[there$size > 0L & lengths(there$ids) == 0L] & !own %in% renamed)
+  numbers <- split(counters$id, own)
+  other <- vapply(seq_along(names), function(i) there$size[i] > 0L && !any(there$ids[[i]] %in% numbers[[names[i]]]), NA)
+  gone | (own %in% names[other] & !own %in% renamed)
 }
 
 #' The name of each counter's function as covr has it: covr names a function that has several names, or another one since R

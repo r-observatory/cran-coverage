@@ -177,8 +177,8 @@ test_that("the lines that covr leaves out of a share are found in the C and Fort
 })
 
 #' A release's folder as scripts/earliest_r.sh leaves it: two files of stats with six counters, and the numbers of them
-#' after each run. `names` are the lines of names.tsv.
-counted <- function(release = "2.15.3", names = c("stats\tf\t0 1 2\t4", "stats\tg\t3\t1", "stats\th\t4 5\t1"), runs = c("start", "examples", "tests", "recommended", "packages"),
+#' after each run, or those in `numbers`. `names` are the lines of names.tsv.
+counted <- function(release = "2.15.3", names = c("stats\tf\t0 1 2\t4", "stats\tg\t3\t1", "stats\th\t4 5\t1"), runs = c("start", "examples", "tests", "recommended", "packages"), numbers = list(),
                     files = c("R/a.R" = "f <- function(x) {\n  x\n  if (x)\n    stop(x)\n}\ng <- function(x)\n  c(x)\n", "R/b.R" = "h <- function(x) { c(x); x }\n"),
                     env = parent.frame()) {
   dir <- withr::local_tempdir(.local_envir = env)
@@ -186,7 +186,7 @@ counted <- function(release = "2.15.3", names = c("stats\tf\t0 1 2\t4", "stats\t
   for (f in names(files)) cat(files[[f]], file = file.path(dir, "stats", f))
   package <- r_code_package(as.list(files), "stats", release)
   # 8 bytes a number, the lowest first.
-  numbers <- list(start = rep(0, 6), examples = c(1, 256, 0, 0, 2, 0), tests = c(1, 1, 1, 0, 0, 0), recommended = c(1, 1, 1, 1, 0, 0), packages = c(1, 1, 1, 1, 0, 3))
+  numbers <- utils::modifyList(list(start = rep(0, 6), examples = c(1, 256, 0, 0, 2, 0), tests = c(1, 1, 1, 0, 0, 0), recommended = c(1, 1, 1, 1, 0, 0), packages = c(1, 1, 1, 1, 0, 3)), numbers)
   for (run in runs) writeBin(as.raw(unlist(lapply(numbers[[run]], function(n) c(n %% 256, n %/% 256, rep(0, 6))))), file.path(dir, paste0("counts-", run)))
   writeLines(names, file.path(dir, "names.tsv"))
   defined <- data.frame(package = "stats", name = package$defined, outside = FALSE)
@@ -224,6 +224,10 @@ test_that("before 2.0.0 the tests are R's own, and without any the tests have no
                    data.frame(lines_total = 6L, examples_covered = 2L, tests_covered = NA_integer_, either_covered = 2L, expr_covered = NA_integer_))
   expect_null(got$files)
   expect_null(got$functions)
+  # Line 7 ran in the examples alone, and the tests ran two lines more than the examples: either is none of the two.
+  got <- counted("1.9.1", runs = c("start", "examples", "tests"), numbers = list(examples = c(1, 1, 0, 5, 2, 0), tests = c(1, 1, 1, 0, 0, 3)))$results()
+  expect_identical(got$lines[c("line", "examples", "tests")], data.frame(line = c(2L, 3L, 4L, 6L, 7L, 1L), examples = c(TRUE, TRUE, FALSE, TRUE, TRUE, FALSE), tests = c(TRUE, TRUE, TRUE, FALSE, FALSE, FALSE)))
+  expect_identical(got$packages[c("examples_covered", "tests_covered", "either_covered")], data.frame(examples_covered = 4L, tests_covered = 3L, either_covered = 5L))
   # A step that left no counts stops it.
   expect_error(counted(runs = c("start", "examples", "tests", "recommended"))$results(), "no counts of its R code for: packages")
   expect_error(counted("1.9.1", runs = c("examples", "tests"))$results(), "for: start")
@@ -248,7 +252,12 @@ test_that("a function that has counters in the source and none in the R that was
   # The one that is built is known when it is from a file that covr doesn't count, as lazyLoad in 2.0.0, which base's loader
   # script defines too.
   expect_identical(x$results(outside = "g")$differences$what, "gone")
-  # One that became a generic has no code of its own.
+  # So is one in whose place R has another function's code, as with asMethodDefinition in methods. What makes that function
+  # when methods is built has the counters that are in it.
+  got <- counted(names = c("stats\tf\t0 1 2\t4", "stats\tg\t4 5\t1", "stats\th\t4 5\t1"))$results()
+  expect_identical(got$differences, data.frame(package = "stats", name = "g", what = "gone", lines = 2L))
+  expect_identical(got$packages$lines_total, 4L)
+  # One that became a generic has no code of its own. What it was is its default method, and still runs.
   expect_identical(nrow(counted(names = c("stats\tf\t0 1 2\t4", "stats\tg\t\t0", "stats\th\t4 5\t1"))$results()$differences), 0L)
 })
 
@@ -299,9 +308,11 @@ test_that("a function that took another name while R was built counts, and the o
   # init is a generic now, made by a function that is still there under its own name, .last.
   writeLines(c("methods\tmake\t3\t1", "methods\tinit\t7\t1", "methods\t.last\t7\t1", "methods\tlast\t8\t1", "stats\tonly\t\t0", "stats\tbig\t1e+05 17\t2"), path)
   there <- r_code_there(path)
-  # One that only hands on keeps its counters, and one whose code is another's doesn't.
-  other <- data.frame(package = "stats", id = 1:2, functions = c("only", "made"), stringsAsFactors = FALSE)
-  expect_identical(r_code_gone(other, rbind(there, data.frame(package = "stats", name = "made", ids = I(list(integer())), size = 9L))), c(FALSE, TRUE))
+  # One that only hands on keeps its counters, also with a counter of another one in it, and one whose code is another's
+  # doesn't.
+  other <- data.frame(package = "stats", id = 1:4, functions = c("only", "made", "init", "taken"), stringsAsFactors = FALSE)
+  there <- rbind(there, data.frame(package = "stats", name = c("made", "init", "taken"), ids = I(list(integer(), 9L, 9L)), size = c(9L, 0L, 9L)))
+  expect_identical(r_code_gone(other, there), c(FALSE, TRUE, FALSE, TRUE))
   expect_identical(there$ids[5:6], list(integer(), c(100000L, 17L)))
   expect_identical(r_code_gone(counters, there), c(TRUE, TRUE, FALSE, FALSE, TRUE, FALSE, FALSE, FALSE))
   # Of a package that isn't in the file nothing is known.

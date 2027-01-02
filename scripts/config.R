@@ -129,4 +129,5 @@ EARLIEST_R_NOT_RUN <- data.frame(
 # either. Any other ones with more than a hundredth of a package's lines stop a run.
 EARLIEST_R_ONLY_IN_SOURCE <- list(
   methods = c(".addBasicGeneric", ".classEnv", ".extendsForS3", ".ff", ".isPrototype", ".mergeClassDefSlots", ".methodPackageSlots", ".addToMetaTable",
-              ".onLoad", "...onLoad", ".requirePackage", "classGeneratorFunction", "makeGeneric", "newClassRepresentation", "possibleExtends"))
+              ".onLoad", "...onLoad", ".requirePackage", "asMethodDefinition", "classGeneratorFunction", "makeGeneric", "newClassRepresentation",
+              "possibleExtends"))
