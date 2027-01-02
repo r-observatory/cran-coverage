@@ -125,6 +125,13 @@ EARLIEST_R_NOT_RUN <- data.frame(
   last = c("0.61.3", "0.50-a1", "0.61.3", "0.50-a1", "0.62.4", rep("1.9.1", 7)),
   why = c(rep("up to 0.62.4 R runs the examples of base's help pages alone, and none of them uses it", 5),
           rep("it is empty but for a few lines that say where its code went", 7)), stringsAsFactors = FALSE)
+# R's tests that end before their last line in these releases, with exit code 0, so that make takes them for passed. The run's
+# summary names them, and any other one that a run finds. The README says the same of them.
+EARLIEST_R_CUT_SHORT <- data.frame(
+  release = c("0.90", "0.90.1"), test = "no-segfault",
+  why = paste("it calls each function with nothing, with `NULL` and the like, and `read.fwf(NULL, NULL)` starts a Perl script without a file,",
+              "which reads the rest of the test as its own input. So the functions of base that come after it in the alphabet, and those of all other",
+              "packages, are not called. R 0.99 leaves `read.fwf` out of this test"), stringsAsFactors = FALSE)
 # Functions that are in the source and that a package drops or replaces while R is built, so that covr doesn't count them
 # either. Any other ones with more than a hundredth of a package's lines stop a run.
 EARLIEST_R_ONLY_IN_SOURCE <- list(

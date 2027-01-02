@@ -322,8 +322,8 @@ earliest_r_join <- function(compiled, code, path) {
 
 #' Makes one database of the rows of every release in `releases` that `run`, a run's number, measured, `out`/earliest-r.db,
 #' and one of R 3.0.0's, the check, `out`/check-3.0.0.db. Beside the rows, the table earliest_r_measured says for each
-#' release which run measured it, in which image, which tests failed, and which of them only with counters in R's own code.
-#' The table earliest_r_code has the counts of the R code by package, for the summary, and by_covr covr's own counts of R
+#' release which run measured it, in which image, which tests failed, which of them only with counters in R's own code, and
+#' which ended before their last line with exit code 0. The table earliest_r_code has the counts of the R code by package, for the summary, and by_covr covr's own counts of R
 #' 3.0.0. The merge into the public database leaves these out. `parts` holds the releases' files
 #' earliest-r-raw-<release>.tar.gz, of the compiled code, and earliest-r-code-<release>.tar.gz, of the R code, and `out` gets
 #' one of both. Gives why the run must not be published, or nothing.
@@ -358,7 +358,9 @@ earliest_r_collect <- function(releases, parts, out, run) {
     upsert_coverage(con, x$summary, x$file, x$func)
     DBI::dbWriteTable(con, "earliest_r_measured", append = TRUE, value = data.frame(
       version = r, run = run, image_sha256 = image, failed_tests = paste(failed, collapse = ", "),
-      failed_with_counters = paste(setdiff(earliest_r_failed(x$code$facts, x$code$steps), earliest_r_failed(x$facts)), collapse = ", "), stringsAsFactors = FALSE))
+      failed_with_counters = paste(setdiff(earliest_r_failed(x$code$facts, x$code$steps), earliest_r_failed(x$facts)), collapse = ", "),
+      cut_short = paste(unique(sub("^tests/", "", unlist(lapply(list(x$facts, x$code$facts), function(f) f$name[f$kind == "cut-short"])))), collapse = ", "),
+      stringsAsFactors = FALSE))
     DBI::dbWriteTable(con, "earliest_r_code", append = TRUE, value = cbind(
       version = r, x$code$packages[c("package", "lines_total", "examples_covered", "tests_covered", "either_covered")]))
     if (!is.null(x$code$by_covr)) DBI::dbWriteTable(con, "by_covr", x$code$by_covr)
@@ -369,7 +371,7 @@ earliest_r_collect <- function(releases, parts, out, run) {
 
 #' A table of a database that the public one lacks, as it is or with no row. A column that the table hasn't yet is empty.
 earliest_r_table <- function(con, table) {
-  columns <- list(earliest_r_measured = c("version", "run", "image_sha256", "failed_tests", "failed_with_counters"),
+  columns <- list(earliest_r_measured = c("version", "run", "image_sha256", "failed_tests", "failed_with_counters", "cut_short"),
                   earliest_r_code = c("version", "package", "lines_total", "examples_covered", "tests_covered", "either_covered"))[[table]]
   d <- if (DBI::dbExistsTable(con, table)) DBI::dbReadTable(con, table) else data.frame(version = character())
   for (n in setdiff(columns, names(d))) d[[n]] <- rep(NA_character_, nrow(d))
@@ -386,33 +388,79 @@ earliest_r_share <- function(d, shares = EARLIEST_R_SHARES, total = "compiled_li
   vapply(shares, function(s) if (is.null(d[[s]])) NA_real_ else 100 * sum(d[[s]], na.rm = !all(is.na(d[[s]]))) / sum(d[[total]], na.rm = TRUE), 1)
 }
 
-#' The releases whose published figures of compiled code, in the rows `was`, the rows `now` would change, and how: by
-#' `points` points or more in a share of all packages together, or at all from EARLIEST_R_KEPT on. A named character, by
-#' release.
-earliest_r_moved <- function(was, now, points = 2) {
+#' What `text`, the words of accept_changes, says that a release's compiled code may become: `1.0=42.7` is its share by
+#' tests, and `1.0:examples=61.8` and `1.0:either=63.6` are the others. Gives the release, the share and its value.
+earliest_r_accepted <- function(text) {
+  parts <- regmatches(text, regexec("^([^:=]+)(:(examples|tests|either))?=([0-9]+([.][0-9]+)?)$", text))
+  wrong <- text[lengths(parts) == 0L]
+  if (length(wrong)) {
+    stop("accept_changes has \"", paste(wrong, collapse = " "), "\", and takes a release and what its share by tests may become, such as 1.0=42.7, or 1.0:examples=61.8", call. = FALSE)
+  }
+  part <- function(i) vapply(parts, `[`, "", i)
+  d <- data.frame(version = part(2), share = ifelse(part(4) == "", "tests", part(4)), value = as.numeric(part(5)), stringsAsFactors = FALSE)
+  strange <- setdiff(d$version, EARLIEST_R_RELEASES)
+  if (length(strange)) stop("no release to accept changes of: ", paste(strange, collapse = ", "), call. = FALSE)
+  d
+}
+
+#' The releases whose published figures of compiled code, in the rows `was`, the rows `now` would change, and that aren't
+#' among the `accepted`, from earliest_r_accepted(): by `points` points or more in a share of all packages together, or at
+#' all from EARLIEST_R_KEPT on. An accepted share may be as far as it was from the published one, but no more than half a
+#' point from what was accepted. The release's other shares stay under the same rule. Gives for each release `how` it
+#' changes, and the words that `accept` it.
+earliest_r_moved <- function(was, now, accepted = earliest_r_accepted(character()), points = 2) {
   text <- function(d) lapply(d[EARLIEST_R_OF_COMPILED], as.character)
-  releases <- intersect(unique(now$version), was$version)
-  how <- vapply(releases, function(r) {
+  names <- tolower(names(EARLIEST_R_SHARES))
+  one <- function(r) {
     old <- was[was$version == r & !is.na(was$compiled_lines_total), ]
     new <- now[now$version == r & !is.na(now$compiled_lines_total), ]
     shares <- cbind(earliest_r_share(old), earliest_r_share(new))
-    far <- which(abs(round(shares[, 2] - shares[, 1], 1)) >= points)
-    said <- sprintf("%s from %.1f to %.1f", tolower(names(EARLIEST_R_SHARES))[far], shares[far, 1], shares[far, 2])
-    if (!length(said) && earliest_r_number(r) >= EARLIEST_R_KEPT) {
+    given <- accepted$value[accepted$version == r][match(names, accepted$share[accepted$version == r])]
+    other <- !is.na(given) & !(abs(shares[, 2] - given) <= 0.5) %in% TRUE
+    far <- is.na(given) & (abs(round(shares[, 2] - shares[, 1], 1)) >= points) %in% TRUE
+    said <- sprintf("%s from %.1f to %.1f%s", names, shares[, 1], shares[, 2], ifelse(other, sprintf(", and not the %.1f that were accepted", given), ""))[other | far]
+    if (!length(said) && all(is.na(given)) && earliest_r_number(r) >= EARLIEST_R_KEPT) {
       new <- new[match(old$package, new$package), ]
       said <- old$package[vapply(seq_len(nrow(old)), function(i) !identical(text(old[i, ]), text(new[i, ])), NA)]
       if (length(said)) said <- paste("other counts of", paste(said, collapse = ", "))
     }
-    paste(said, collapse = ", ")
-  }, "")
-  how[nzchar(how)]
+    to_accept <- other | far | !is.na(given)
+    if (!any(to_accept)) to_accept <- names == "tests"
+    data.frame(version = r, how = paste(said, collapse = ", "),
+               accept = paste(sprintf("%s%s=%.1f", r, ifelse(names == "tests", "", paste0(":", names)), shares[, 2])[to_accept], collapse = " "), stringsAsFactors = FALSE)
+  }
+  d <- do.call(rbind, c(list(data.frame(version = character(), how = character(), accept = character())), lapply(intersect(unique(now$version), was$version), one)))
+  d[nzchar(d$how), ]
+}
+
+#' What a run's `tables` lack that every release has, by package, as text, or nothing: a figure in a row, the rows of files
+#' and functions, and the same counts of the R code beside the rows. From 0.62.1 on every release came with tests.
+earliest_r_gaps <- function(tables) {
+  rows <- tables$coverage_summary
+  key <- function(d) paste(d$package, d$version)
+  tests <- earliest_r_number(rows$version) >= "0.62.1"
+  compiled <- !rows$compiled_lines_total %in% 0L
+  needed <- list(
+    compiled_lines_total = TRUE, compiled_examples_covered = TRUE, compiled_either_covered = TRUE, compiled_lines_covered = tests | !compiled,
+    compiled_examples_pct = compiled, compiled_either_pct = compiled, compiled_line_pct = compiled & tests, gcov_version = TRUE, locale = TRUE,
+    lines_total = TRUE, lines_examples_covered = TRUE, lines_either_covered = TRUE, coverage_examples_pct = TRUE, lines_covered = tests, line_pct = tests,
+    coverage_tests_pct = tests, expr_total = TRUE, expr_covered = tests, expr_pct = tests)
+  empty <- vapply(names(needed), function(n) needed[[n]] & is.na(rows[[n]]), logical(nrow(rows)))
+  empty <- matrix(empty, nrow = nrow(rows), dimnames = list(key(rows), names(needed)))
+  counts <- function(d, columns) do.call(paste, c(list(key(d)), lapply(d[columns], as.integer)))
+  code <- counts(tables$earliest_r_code, c("lines_total", "examples_covered", "tests_covered", "either_covered"))
+  other <- !counts(rows, c("lines_total", "lines_examples_covered", "lines_covered", "lines_either_covered")) %in% code
+  without <- function(table) sprintf("has no rows of %s for %s", sub("^coverage_", "", table), key(rows)[tests & !key(rows) %in% key(tables[[table]])])
+  c(vapply(which(rowSums(empty) > 0L), function(i) sprintf("has nothing in %s of %s", paste(names(needed)[empty[i, ]], collapse = ", "), key(rows)[i]), ""),
+    without("coverage_file"), without("coverage_function"), sprintf("has other counts of the R code of %s in earliest_r_code", key(rows)[other]))
 }
 
 #' Puts a run's rows into the shard that holds all these releases, a new one when it isn't there. A release's rows take
 #' the place of all that it had, and every other release stays as it is. Stops, and changes nothing, at a row that doesn't
 #' belong in it, when a release would lose a package, when the shard would hold releases of two images, when it has rows of a
-#' newer run for one of these releases, and when earliest_r_moved() names a release that isn't among `accepted`. A shard
-#' that has these very rows is left as it is, so that it needn't be sent again. Gives the releases.
+#' newer run for one of these releases, when earliest_r_gaps() finds a part of the figures missing, and when
+#' earliest_r_moved() names a release whose change isn't in `accepted`, the words of accept_changes. A shard that has these
+#' very rows is left as it is, so that it needn't be sent again. Gives the releases.
 earliest_r_merge <- function(run_db, shard_db, accepted = character()) {
   refuse <- function(...) stop(run_db, " ", ..., call. = FALSE)
   tables <- c("coverage_summary", "coverage_file", "coverage_function", "earliest_r_measured", "earliest_r_code")
@@ -433,12 +481,13 @@ earliest_r_merge <- function(run_db, shard_db, accepted = character()) {
     refuse("has a row that is not of R's own packages, or none at all")
   }
   releases <- unique(rows$version)
-  strange <- setdiff(accepted, EARLIEST_R_RELEASES)
-  if (length(strange)) stop("no release to accept changes of: ", paste(strange, collapse = ", "), call. = FALSE)
+  accepted <- earliest_r_accepted(accepted)
   image <- unique(measured$image_sha256)
   if (!setequal(measured$version, releases) || !isTRUE(image > "")) refuse("doesn't say in which image, one for all, its releases were measured")
   without <- setdiff(releases, new$earliest_r_code$version)
   if (length(without)) refuse("has no counts of the R code of ", paste(without, collapse = ", "))
+  gaps <- earliest_r_gaps(new)
+  if (length(gaps)) refuse(paste(utils::head(gaps, 10L), collapse = "; "), if (length(gaps) > 10L) sprintf("; and %d more", length(gaps) - 10L))
   con <- open_db(shard_db)
   on.exit(DBI::dbDisconnect(con))
   there <- read(con)
@@ -456,11 +505,12 @@ earliest_r_merge <- function(run_db, shard_db, accepted = character()) {
     }
     lost <- had[had$version %in% releases & !paste(had$package, had$version) %in% paste(rows$package, rows$version), ]
     if (nrow(lost)) refuse("lacks what the shard has: ", paste(sprintf("%s of R %s", lost$package, lost$version), collapse = ", "))
-    moved <- earliest_r_moved(had, rows)
-    moved <- moved[setdiff(names(moved), accepted)]
-    if (length(moved)) {
-      refuse("would change published figures of compiled code: ", paste(sprintf("R %s (%s)", names(moved), moved), collapse = "; "),
-             ". Look at them, and name the releases to accept: -f accept_changes=\"", paste(names(moved), collapse = " "), "\"")
+    moved <- earliest_r_moved(had, rows, accepted)
+    if (nrow(moved)) {
+      already <- accepted[!accepted$version %in% moved$version, ]
+      already <- sprintf("%s%s=%.1f", already$version, ifelse(already$share == "tests", "", paste0(":", already$share)), already$value)
+      refuse("would change published figures of compiled code: ", paste(sprintf("R %s (%s)", moved$version, moved$how), collapse = "; "),
+             ". Look at them. This accepts them, and no others: -f accept_changes=\"", paste(c(already, moved$accept), collapse = " "), "\"")
     }
     text <- function(d, as) lapply(d[do.call(order, unname(d[intersect(c("version", "package", "file", "label"), names(d))])), intersect(names(as), names(d))], as.character)
     same <- function(t) identical(text(there[[t]][there[[t]]$version %in% releases, ], new[[t]]), text(new[[t]], new[[t]]))

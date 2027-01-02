@@ -444,6 +444,14 @@ How a release is measured:
   alone. R 0.49 to 0.62 came without tests, and their figures for tests are empty. The
   archive of 0.62 also lacks the two files by which R joins its examples. Those of
   0.62.1 do it for 0.62's own help pages.
+- **A test that ends too early.** In 0.90 and 0.90.1 R's test `no-segfault` doesn't
+  reach its end, and its exit code is 0: it calls each function with nothing, with
+  `NULL` and the like, and `read.fwf(NULL, NULL)` starts a Perl script without a file,
+  which reads the rest of the test as its own input. So the functions of base that come
+  after it in the alphabet, and those of all other packages, are not called. R 0.99
+  leaves `read.fwf` out of this test. This is part of the reason why the share by tests is
+  lower before 0.99. R writes out each line of a test that it reads, so a run knows such
+  a test by its last line, which is missing. The summary names it.
 - **The checks of R's own packages**, such as those in `src/library/stats/tests`. From
   3.0.0 on they are among the tests, for all code. From 2.0.0 to 2.15.3 they are for the
   R code, and the compiled code is measured without them. They would add 1.5 points
@@ -500,20 +508,25 @@ The compiled code of R 1.2.0 and later is not measured again. Its counts are tak
 the raw files on `internal-covr4`, so its figures stay as they are, unless there is a new
 image. Before 1.2.0 it is measured with the R code, and its figures can change a little
 each time. A release with a share of its compiled code that moves by 2 points or more is
-named at the top of the summary, and publishing stops until it is given by name:
+named at the top of the summary, with the words that accept it, and publishing stops
+without them:
 
 ```
-gh workflow run earliest-r.yml -f from_run=<run id> -f publish=true -f accept_changes="1.0 1.1.1"
+gh workflow run earliest-r.yml -f from_run=<run id> -f publish=true -f accept_changes="0.90=39.1 1.0:examples=61.8"
 ```
 
-From 1.2.0 on any change of these figures has to be given by name.
+This accepts the share by tests of 0.90 if it is now 39.1 %, or within half a point of it,
+and that by examples of 1.0. `either` is the third share. All other shares of these
+releases stay under the same rule. From 1.2.0 on any change of these figures has to be
+accepted like this, also a smaller one.
 
 Only runs on `main` publish. What they publish is from a run of this workflow on `main`
 that ended well and measured R 3.0.0 too, so add it to single releases:
 `-f releases="1.0 3.0.0"`. Publishing also stops when the shard would then hold releases
 measured in two images, when it has rows of a newer run for a release of this one, and
-when this run lacks a package that the shard has for that release. A release that the run
-didn't measure keeps its rows.
+when this run lacks a package that the shard has for that release. It stops too when a row
+lacks a figure that every row has, or a package its files or functions. A release that
+the run didn't measure keeps its rows.
 
 Like that of `base-r.yml`, the `publish` job waits for any `update.yml` run, and a newer
 one queued behind it can cancel the wait. Then give the last line again. It sends only

@@ -70,6 +70,15 @@ forget() {
     find $B -name '*.gcda' -print0 | xargs -0 rm -f
   fi
 }
+# whole <name> <test.R> <its output>: R can end in the middle of a test with code 0, when the test starts a program that reads
+# the rest of it. It writes out all that it reads after the prompt, so that the test's last line is missing then. This notes
+# it, with the last lines that are there.
+whole() {
+  local last
+  last=$(LC_ALL=C grep -a '[^[:space:]]' "$2" | tail -n 1)
+  if [ -z "$last" ] || LC_ALL=C grep -a -q -F -e "> $last" -e "+ $last" "$3"; then return; fi
+  fact cut-short "$1" "after $(LC_ALL=C sed -n 's/^[>+] \(.*[^[:space:]]\).*/\1/p' "$3" | tail -n 5 | tr '\t' ' ' | LC_ALL=C awk '{ printf "%s%s", s, $0; s = "; " }' | cut -c1-200)"
+}
 why() { LC_ALL=C grep -a -m1 -A2 -E '^Error|Execution halted|[Ss]egfault|Alarm clock' "$1" | tr '\n\t' '  ' | cut -c1-260; }
 # The line that begins a help page in the files that R makes of its examples.
 page='^### \* [^<]|^##+--- >>>'
@@ -299,6 +308,8 @@ tests() {
   if [ -z "${goals// /}" ]; then goals=$(echo 'print-out: ; @echo $(TESTout)' | make -s -f Makefile -f - print-out 2> /dev/null); fi
   if [ -z "${goals// /}" ]; then stop "it has a folder tests, and no goal to run them by"; fi
   fact tests all "$goals"
+  # Of a test that make makes itself it keeps the text, for whole().
+  echo '.PRECIOUS: %.R' > /tmp/keep.mk; export MAKEFILES=/tmp/keep.mk
   for g in $goals; do
     timed "$g" 2400 $log make -k $g && continue
     # It has two halves, and a failure in the first one keeps make from the second.
@@ -313,6 +324,11 @@ tests() {
     fact failed "tests/${f%.Rout}" "$(why $r 2> /dev/null)"
     cp $r "$O/failed/$f.fail" 2> /dev/null
   done
+  unset MAKEFILES
+  for f in *.Rout; do
+    p=${f%.Rout}
+    if [ -e "$f" ] && [ -e "$p.R" ] && ! grep -q "^failed	tests/$p	" $O/facts.tsv; then whole "tests/$p" "$p.R" "$f"; fi
+  done
   # The tests in the packages' own folders, as R CMD check runs them.
   for d in $B/src/library/*/tests; do
     [ -d "$d" ] || continue
@@ -323,7 +339,7 @@ tests() {
       if [ $code -ne 0 ]; then
         fact own-failed "$p" "$f: $(why "${f%.R}.Rout")"
         cp "${f%.R}.Rout" "$O/failed/$p-${f%.R}.Rout.fail"
-      fi
+      else whole "$p/$f" "$f" "${f%.R}.Rout"; fi
     done
   done
   count tests

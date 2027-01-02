@@ -17,12 +17,12 @@ code_of <- function(text) {
              tests_covered = d$compiled_lines_covered, either_covered = d$compiled_either_covered, stringsAsFactors = FALSE)
 }
 #' What a run gives to compare: its rows, its counts of R code, and the tests that failed, by release.
-run_of <- function(rows, code = code_of("1.9.1 base 100 50 50 50")[0, ], failed = character(), only = character(), by_covr = NULL) {
+run_of <- function(rows, code = code_of("1.9.1 base 100 50 50 50")[0, ], failed = character(), only = character(), by_covr = NULL, cut_short = character()) {
   if (is.character(rows)) rows <- rows_of(rows)
   releases <- unique(rows$version)
   say <- function(x) ifelse(releases %in% names(x), x[releases], "")
   list(rows = rows, code = if (is.character(code)) code_of(code) else code, by_covr = by_covr,
-       measured = data.frame(version = releases, failed_tests = say(failed), failed_with_counters = say(only), stringsAsFactors = FALSE))
+       measured = data.frame(version = releases, failed_tests = say(failed), failed_with_counters = say(only), cut_short = say(cut_short), stringsAsFactors = FALSE))
 }
 #' The lines below a heading, up to the next one of its level, and of those the ones below `part`.
 section <- function(md, title, part = NULL) {
@@ -152,12 +152,12 @@ test_that("compiled code that was measured again stands beside what is published
   was <- rows_of("1.0 base 1000 600 400 620\n1.0 mva 100 50 50 60\n1.1 base 1000 600 400 620\n2.9.2 base 1000 600 600 700")
   now <- rows_of("1.0 base 1000 630 400 640\n1.0 mva 100 50 50 60\n1.1 base 1000 610 405 630\n2.9.2 base 1000 600 600 700")
   for (n in setdiff(EARLIEST_R_OF_COMPILED, names(was))) was[[n]] <- now[[n]] <- "same"
-  expect_identical(earliest_r_moved(was, now), c("1.0" = "examples from 59.1 to 61.8"))
+  expect_identical(as.list(earliest_r_moved(was, now)), list(version = "1.0", how = "examples from 59.1 to 61.8", accept = "1.0:examples=61.8"))
   md <- earliest_r_compare(run_of(now), was = was)
   # Before anything else.
   expect_identical(grep("^## ", md, value = TRUE)[1], "## To accept before they are published")
   expect_match(section(md, "## To accept before they are published"), "^- R 1.0: examples from 59.1 to 61.8.$", all = FALSE)
-  expect_match(section(md, "## To accept before they are published"), "accept_changes=\"1.0\"", all = FALSE)
+  expect_match(section(md, "## To accept before they are published"), "accept_changes=\"1.0:examples=61.8\"", all = FALSE)
   at <- table_of(section(md, "## Compiled code before 1.2.0, as published and as measured now"))
   expect_identical(at, c("| 1.0 | 59.1% | 61.8% | +2.7 | 40.9% | 40.9% | 0.0 | 61.8% | 63.6% | +1.8 |",
                          "| 1.1 | 60.0% | 61.0% | +1.0 | 40.0% | 40.5% | +0.5 | 62.0% | 63.0% | +1.0 |",
@@ -167,11 +167,35 @@ test_that("compiled code that was measured again stands beside what is published
   # From 1.2.0 on any other count is one to accept.
   one <- now
   one$compiled_lines_covered[4] <- 601L
-  expect_identical(earliest_r_moved(was, one)["2.9.2"], c("2.9.2" = "other counts of base"))
+  expect_identical(earliest_r_moved(was, one)$how, c("examples from 59.1 to 61.8", "other counts of base"))
+  expect_identical(earliest_r_moved(was, one)$accept, c("1.0:examples=61.8", "2.9.2=60.1"))
   # Nothing of it when they are as published, or none were.
   md <- earliest_r_compare(run_of(was), was = was)
   expect_false(any(grepl("accept|as published", md)))
   expect_false(any(grepl("accept|as published", earliest_r_compare(run_of(was), was = was[0, ]))))
+})
+
+test_that("a test that ended before its last line with exit code 0 is named, with the reason where it is known", {
+  title <- "## Tests that ended before their last line, with exit code 0"
+  at <- function(...) grep("^- ", section(earliest_r_compare(run_of(...)), title), value = TRUE)
+  rows <- "0.90 base 100 50 50 60\n0.99 base 100 50 50 60"
+  why <- EARLIEST_R_CUT_SHORT$why[EARLIEST_R_CUT_SHORT$release == "0.90"]
+  expect_identical(at(rows, cut_short = c("0.90" = "no-segfault", "0.99" = "lm-tests, arith")),
+                   c(sprintf("- R 0.90, no-segfault: %s.", why), "- R 0.99, lm-tests: not known before. Look at it.", "- R 0.99, arith: not known before. Look at it."))
+  # A known one that this run doesn't have may be mended, or its reason wrong.
+  expect_identical(at(rows), sprintf("- R 0.90, no-segfault: not in this run, though known: %s.", why))
+  expect_match(section(earliest_r_compare(run_of(three)), title), "^None", all = FALSE)
+})
+
+test_that("the README says of the same tests what config.R does", {
+  readme <- paste(readLines(test_path("..", "..", "README.md")), collapse = " ")
+  readme <- gsub("[[:space:]]+", " ", readme)
+  for (i in seq_len(nrow(EARLIEST_R_CUT_SHORT))) {
+    expect_true(EARLIEST_R_CUT_SHORT$release[i] %in% EARLIEST_R_RELEASES)
+    expect_match(readme, sprintf("`%s`", EARLIEST_R_CUT_SHORT$test[i]), fixed = TRUE)
+    expect_match(readme, EARLIEST_R_CUT_SHORT$why[i], fixed = TRUE)
+  }
+  expect_match(readme, paste(EARLIEST_R_CUT_SHORT$release, collapse = " and "), fixed = TRUE)
 })
 
 test_that("what fails only with counters is named, by release", {

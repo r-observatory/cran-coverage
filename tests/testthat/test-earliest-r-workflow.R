@@ -293,25 +293,28 @@ test_that("nothing is published without R 3.0.0 measured the same way, and compa
           published = function(d) transform(d, compiled_examples_covered = NA_integer_, compiled_either_covered = NA_integer_))
 })
 
-test_that("published figures of compiled code change only for the releases that were named", {
+test_that("published figures of compiled code change only as far as was accepted", {
   there <- stats::setNames(list(earliest_r_run_db(c("1.0", "1.1.1", "2.0.0"), function(d) transform(d, compiled_lines_covered = 25L), code = FALSE)), .shard)
   run <- measured_run(c("1.0", "1.1.1"))
-  for (accepted in c("", "1.0")) {
+  for (accepted in c("", "1.0=75")) {
     got <- publish(c(ACCEPTED = accepted), out = run, config = its_sum, release = there)
     expect_identical(got$status, 1L)
     expect_match(got$log, "would change published figures of compiled code: .*R 1.1.1 [(]tests from 62.5 to 75.0[)]", all = FALSE)
     expect_length(got$uploads, 0L)
   }
-  got <- publish(c(ACCEPTED = "1.0, 1.1.1"), out = run, config = its_sum, release = there)
+  got <- publish(c(ACCEPTED = "1.0=75, 1.1.1=75"), out = run, config = its_sum, release = there)
   expect_identical(got$status, 0L, info = got$log)
   expect_identical(got$versions, c("1.0", "1.1.1", "2.0.0"))
   # A name that is no release is a slip of the hand.
-  got <- publish(c(ACCEPTED = "1.0 9.9"), out = run, config = its_sum, release = there)
+  got <- publish(c(ACCEPTED = "1.0=75 9.9=75"), out = run, config = its_sum, release = there)
   expect_match(got$log, "no release to accept changes of: 9.9", all = FALSE)
-  # What is to be typed to go on names them too.
-  got <- publish(c(ACCEPTED = "1.0 1.1.1"), out = run, config = its_sum, release = there, break_upload = "raw/")
-  expect_true('    gh workflow run earliest-r.yml -f from_run=7 -f publish=true -f accept_changes="1.0 1.1.1"' %in%
-                earliest_step("publish", .say_step, c(ACCEPTED = "1.0 1.1.1"), after = got)$summary)
+  # So is a name alone, and another share than the run has.
+  expect_match(publish(c(ACCEPTED = "1.0 1.1.1"), out = run, config = its_sum, release = there)$log, 'accept_changes has "1.0 1.1.1"', all = FALSE)
+  expect_match(publish(c(ACCEPTED = "1.0=70 1.1.1=75"), out = run, config = its_sum, release = there)$log, "and not the 70.0 that were accepted", all = FALSE)
+  # What is to be typed to go on has them too.
+  got <- publish(c(ACCEPTED = "1.0=75 1.1.1=75"), out = run, config = its_sum, release = there, break_upload = "raw/")
+  expect_true('    gh workflow run earliest-r.yml -f from_run=7 -f publish=true -f accept_changes="1.0=75 1.1.1=75"' %in%
+                earliest_step("publish", .say_step, c(ACCEPTED = "1.0=75 1.1.1=75"), after = got)$summary)
 })
 
 test_that("an earlier run is published only when it is one of this workflow, from here, that ended well", {

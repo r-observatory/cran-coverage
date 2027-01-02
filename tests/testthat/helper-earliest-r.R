@@ -110,13 +110,16 @@ earliest_r_run_db <- function(releases, change = identity, envir = parent.frame(
   con <- open_db(path)
   on.exit(DBI::dbDisconnect(con))
   rows <- change(each(x$summary))
-  if (!code) rows[c("line_pct", "expr_pct", "lines_total", "lines_covered", "lines_missed", "expr_total", "expr_covered", "expr_missed", "coverage_tests_pct", "coverage_examples_pct")] <- NA
-  upsert_coverage(con, rows, if (code) each(x$file), if (code) each(x$func))
+  if (!code) rows[c("line_pct", "expr_pct", "lines_total", "lines_covered", "lines_missed", "expr_total", "expr_covered", "expr_missed", "coverage_tests_pct",
+                    "coverage_examples_pct", "lines_examples_covered", "lines_either_covered")] <- NA
+  of_rows <- function(d) do.call(rbind, lapply(seq_len(nrow(rows)), function(i) transform(d, package = rows$package[i], version = rows$version[i])))
+  upsert_coverage(con, rows, if (code) of_rows(x$file), if (code) of_rows(x$func))
   # As the first run that was published has it: without the column for what fails only with counters.
   measured <- data.frame(version = releases, run = run, image_sha256 = image, failed_tests = "")
   if (code) measured$failed_with_counters <- ""
   DBI::dbWriteTable(con, "earliest_r_measured", measured)
-  if (code) DBI::dbWriteTable(con, "earliest_r_code", data.frame(version = releases, package = "base", lines_total = 40L, examples_covered = 20L, tests_covered = 30L, either_covered = 30L))
+  if (code) DBI::dbWriteTable(con, "earliest_r_code", data.frame(rows[c("version", "package", "lines_total")], examples_covered = rows$lines_examples_covered,
+                                                                 tests_covered = rows$lines_covered, either_covered = rows$lines_either_covered))
   path
 }
 

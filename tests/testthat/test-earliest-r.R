@@ -432,7 +432,7 @@ rows_in <- function(path, what = "version, package, compiled_examples_pct") {
 test_that("a run's rows go into the group's shard, each release's in place of all it had", {
   shard <- earliest_r_run_db(c("1.0", "1.0.1"))
   changed <- function(d) transform(d, lines_covered = 31L, compiled_examples_covered = compiled_examples_covered + 1L)
-  expect_identical(earliest_r_merge(earliest_r_run_db(c("1.0.1", "2.0.0"), changed, run = "8"), shard, accepted = "1.0.1"), c("1.0.1", "2.0.0"))
+  expect_identical(earliest_r_merge(earliest_r_run_db(c("1.0.1", "2.0.0"), changed, run = "8"), shard, accepted = "1.0.1:examples=52.5"), c("1.0.1", "2.0.0"))
   expect_identical(rows_in(shard, "version, package, lines_covered, compiled_examples_covered"),
                    data.frame(version = c("1.0", "1.0.1", "2.0.0"), package = "base", lines_covered = c(30L, 31L, 31L), compiled_examples_covered = c(20L, 21L, 21L)))
   # With its files and functions, and what each run noted.
@@ -475,14 +475,21 @@ test_that("a release that the run didn't measure keeps every row, and from 1.2.0
   same <- file_sha256(shard)
   other <- function(release, change, accepted = character()) earliest_r_merge(earliest_r_run_db(release, change, run = "9"), shard, accepted)
   one_more <- function(d) transform(d, compiled_lines_covered = compiled_lines_covered + 1L)
-  expect_error(other("1.2", function(d) transform(d, compiled_examples_pct = 50.0001)), 'would change published figures of compiled code: R 1.2 (other counts of base). Look at them, and name the releases to accept: -f accept_changes="1.2"', fixed = TRUE)
+  expect_error(other("1.2", function(d) transform(d, compiled_examples_pct = 50.0001)), 'would change published figures of compiled code: R 1.2 (other counts of base). Look at them. This accepts them, and no others: -f accept_changes="1.2=75.0"', fixed = TRUE)
   # Before that R is measured again with more memory: 2 points and more have to be accepted, less not. 1 of 40 lines is 2.5.
-  expect_error(other(c("1.0", "1.1.1"), one_more, "1.0"), "R 1.1.1 (tests from 75.0 to 77.5)", fixed = TRUE)
-  expect_error(other("1.0", one_more, "1.0.0"), "no release to accept changes of: 1.0.0", fixed = TRUE)
+  expect_error(other(c("1.0", "1.1.1"), one_more, "1.0=77.5"), 'R 1.1.1 (tests from 75.0 to 77.5). Look at them. This accepts them, and no others: -f accept_changes="1.0=77.5 1.1.1=77.5"', fixed = TRUE)
+  expect_error(other("1.0", one_more, "1.0.0=77.5"), "no release to accept changes of: 1.0.0", fixed = TRUE)
+  # A release's name alone would accept any change of it.
+  for (wrong in c("1.0", "1.0=", "1.0:pages=3")) expect_error(other("1.0", one_more, wrong), sprintf("accept_changes has \"%s\"", wrong), fixed = TRUE)
   # And a package never goes away.
   expect_error(other("2.15.3", identity), "lacks what the shard has: tools of R 2.15.3", fixed = TRUE)
   expect_identical(file_sha256(shard), same)
-  expect_identical(other("1.0", one_more, "1.0"), "1.0")
+  # What is accepted is one share of it, within half a point, and no other.
+  expect_error(other("1.0", one_more, "1.0=77"), NA)
+  expect_error(other("1.0", function(d) transform(one_more(d), compiled_lines_covered = 36L), "1.0=77.5"), "R 1.0 (tests from 77.5 to 90.0, and not the 77.5 that were accepted)", fixed = TRUE)
+  expect_error(other("1.0", function(d) transform(one_more(d), compiled_examples_covered = 29L), "1.0=77.5"), "R 1.0 (examples from 50.0 to 72.5)", fixed = TRUE)
+  expect_error(other("1.2", function(d) transform(one_more(d), compiled_examples_covered = 29L), "1.2=77.5"),
+               'R 1.2 (examples from 50.0 to 72.5). Look at them. This accepts them, and no others: -f accept_changes="1.2:examples=72.5 1.2=77.5"', fixed = TRUE)
   expect_identical(table_in(shard, "coverage_summary", "version = '1.0'")$compiled_lines_covered, 31L)
   less <- function(d) transform(d, compiled_lines_total = 400L, compiled_lines_covered = 307L, compiled_examples_covered = 200L, compiled_either_covered = 307L)
   base <- function(d) transform(d, compiled_lines_total = 400L, compiled_lines_covered = 300L, compiled_examples_covered = 200L, compiled_either_covered = 300L)
@@ -493,6 +500,61 @@ test_that("a release that the run didn't measure keeps every row, and from 1.2.0
 test_that("a run without the counts of the R code doesn't reach the shard", {
   shard <- earliest_r_run_db("1.3")
   expect_error(earliest_r_merge(earliest_r_run_db("1.3.1", code = FALSE), shard), "has no counts of the R code of 1.3.1", fixed = TRUE)
+})
+
+test_that("rows that lack a part of their figures don't reach the shard, whatever is accepted", {
+  shard <- earliest_r_run_db(c("0.62", "1.0", "1.3.1"), code = FALSE)
+  same <- file_sha256(shard)
+  refused <- function(fault, change = identity, release = "1.0", edit = NULL) {
+    run <- earliest_r_run_db(release, change, run = "8")
+    if (!is.null(edit)) {
+      con <- DBI::dbConnect(RSQLite::SQLite(), run)
+      DBI::dbExecute(con, edit)
+      DBI::dbDisconnect(con)
+    }
+    expect_error(earliest_r_merge(run, shard, paste0(release, c("=0", ":examples=0", ":either=0"))), fault, fixed = TRUE)
+    expect_identical(file_sha256(shard), same)
+  }
+  empty <- function(...) function(d) {
+    d[c(...)] <- NA
+    d
+  }
+  # All of its compiled code, a part of it, the R code, and a share.
+  refused("has nothing in compiled_lines_total, compiled_examples_covered, compiled_either_covered, compiled_lines_covered, compiled_examples_pct, compiled_either_pct, compiled_line_pct of base 1.0",
+          empty(EARLIEST_R_OF_COMPILED[3:9]))
+  refused("has nothing in compiled_examples_covered of base 1.0", empty("compiled_examples_covered"))
+  refused("has nothing in compiled_line_pct of base 1.0", empty("compiled_line_pct"))
+  refused("has nothing in gcov_version of base 1.0", empty("gcov_version"))
+  refused("has nothing in lines_either_covered of base 1.0", empty("lines_either_covered"))
+  refused("has nothing in line_pct, expr_pct of base 1.0", empty("line_pct", "expr_pct"))
+  # What no test ran is empty for a release without tests alone.
+  tests <- c("line_pct", "expr_pct", "lines_covered", "lines_missed", "expr_covered", "expr_missed", "coverage_tests_pct", "compiled_line_pct", "compiled_lines_covered")
+  refused("has nothing in compiled_lines_covered, compiled_line_pct, lines_covered, line_pct, coverage_tests_pct, expr_covered, expr_pct of base 1.0", empty(tests))
+  refused("has no rows of file for base 1.0", edit = "DELETE FROM coverage_file")
+  refused("has no rows of function for base 1.3.1", release = "1.3.1", edit = "DELETE FROM coverage_function")
+  # Its counts of the R code are beside the rows, and are the same.
+  two <- function(d) rbind(d, transform(d, package = "tools"))
+  refused("has other counts of the R code of tools 1.0 in earliest_r_code", two, edit = "DELETE FROM earliest_r_code WHERE package = 'tools'")
+  refused("has other counts of the R code of base 1.0 in earliest_r_code", edit = "UPDATE earliest_r_code SET either_covered = 29")
+  expect_identical(earliest_r_merge(earliest_r_run_db("0.62", empty(tests), run = "8"), shard), "0.62")
+  # A package without any compiled code has no share of it, and one without lines of R code none of these.
+  none <- function(d) rbind(d, transform(d, package = "stats4", compiled_lines_total = 0L, compiled_lines_covered = 0L, compiled_examples_covered = 0L, compiled_either_covered = 0L,
+                                         compiled_line_pct = NA, compiled_examples_pct = NA, compiled_either_pct = NA))
+  expect_identical(earliest_r_merge(earliest_r_run_db("1.0", none, run = "8"), shard), "1.0")
+})
+
+test_that("files and functions that a package no longer has go with its old rows", {
+  shard <- earliest_r_run_db(c("1.0", "1.1"))
+  run <- earliest_r_run_db("1.0", run = "8")
+  for (x in list(list(shard, "INSERT INTO coverage_file (package, version, file, lines_covered, lines_total, coverage_pct) VALUES ('base', '1.0', 'R/old.R', 1, 2, 50)"),
+                 list(shard, "INSERT INTO coverage_function (package, version, file, label, lines_covered, lines_total, coverage_pct) VALUES ('base', '1.0', 'R/old.R', 'old', 1, 2, 50)"))) {
+    con <- DBI::dbConnect(RSQLite::SQLite(), x[[1]])
+    DBI::dbExecute(con, x[[2]])
+    DBI::dbDisconnect(con)
+  }
+  earliest_r_merge(run, shard)
+  expect_identical(table_in(shard, "coverage_file")$file, c("R/a.R", "R/a.R"))
+  expect_false("old" %in% table_in(shard, "coverage_function")$label)
 })
 
 test_that("the shard holds releases of one image alone, and never an older run's in place of a newer one's", {
@@ -507,7 +569,7 @@ test_that("the shard holds releases of one image alone, and never an older run's
   refused("doesn't say in which image", "1.3.1", run = "10000000003", image = c(NA_character_))
   refused("doesn't say in which image", c("1.3.1", "2.0.0"), run = "10000000003", image = c("abc", "def"))
   # All releases of the shard together can come from another image, when their new figures are accepted.
-  earliest_r_merge(earliest_r_run_db(c("1.3", "1.3.1"), changed, run = "10000000003", image = "def"), shard, accepted = c("1.3", "1.3.1"))
+  earliest_r_merge(earliest_r_run_db(c("1.3", "1.3.1"), changed, run = "10000000003", image = "def"), shard, accepted = c("1.3=75", "1.3.1=75"))
   expect_identical(rows_in(shard)$compiled_examples_pct, c(60, 60))
   # The same rows again count as the newer run's from then on.
   earliest_r_merge(earliest_r_run_db("1.3", changed, run = "10000000005", image = "def"), shard)
@@ -549,7 +611,8 @@ test_that("a run's results become one set of rows, with the check's apart, and i
   parts <- withr::local_tempdir()
   out <- withr::local_tempdir()
   noted <- c("failed\ttests/lm\tError", "recommended-failed\tforeign\tError", "recommended-failed\tforeign\tError")
-  earliest_r_parts("1.3.1", parts, facts = noted, code_facts = c(noted, "failed\ttests/primitive-funs\tError", "own-failed\tbase\tx.R: Error"))
+  earliest_r_parts("1.3.1", parts, facts = c(noted, "cut-short\ttests/no-segfault\tafter f(NULL)"),
+                   code_facts = c(noted, "failed\ttests/primitive-funs\tError", "own-failed\tbase\tx.R: Error", "cut-short\ttests/no-segfault\tafter f()", "cut-short\tstats/nls.R\tafter 1"))
   by_covr <- data.frame(package = "base", lines_total = 40L, examples_covered = 20L, tests_covered = 30L, either_covered = 30L)
   earliest_r_parts("3.0.0", parts, code = list(by_covr = by_covr))
   expect_identical(earliest_r_collect(c("1.3.1", "3.0.0"), parts, out, run = "77"), character())
@@ -557,7 +620,8 @@ test_that("a run's results become one set of rows, with the check's apart, and i
   expect_identical(rows_in(file.path(out, "check-3.0.0.db"))$version, "3.0.0")
   expect_identical(table_in(file.path(out, "earliest-r.db"), "coverage_function")$label, c("f", "g"))
   expect_identical(as.list(table_in(file.path(out, "earliest-r.db"), "earliest_r_measured")),
-                   list(version = "1.3.1", run = "77", image_sha256 = "abc", failed_tests = "lm, check of foreign", failed_with_counters = "primitive-funs, x.R of base"))
+                   list(version = "1.3.1", run = "77", image_sha256 = "abc", failed_tests = "lm, check of foreign", failed_with_counters = "primitive-funs, x.R of base",
+                        cut_short = "no-segfault, stats/nls.R"))
   # The counts of the R code for the summary, and covr's own of R 3.0.0.
   expect_identical(as.list(table_in(file.path(out, "earliest-r.db"), "earliest_r_code")),
                    list(version = "1.3.1", package = "base", lines_total = 40L, examples_covered = 20L, tests_covered = 30L, either_covered = 30L))

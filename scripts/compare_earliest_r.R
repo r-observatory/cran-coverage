@@ -114,9 +114,23 @@ EARLIEST_R_CODE_LIMITS <- c(all = 1, package = 2, methods = 4)
     table(some, list(Release = key$version[some], Package = key$package[some])), "")
 }
 
+#' The tests that ended before their last line with exit code 0, as Markdown: those that a run `measured`, and of its releases
+#' those that EARLIEST_R_CUT_SHORT has, with the reason.
+.earliest_r_cut_short <- function(measured) {
+  known <- EARLIEST_R_CUT_SHORT[EARLIEST_R_CUT_SHORT$release %in% measured$version, ]
+  found <- strsplit(ifelse(is.na(measured$cut_short), "", measured$cut_short), ", ", fixed = TRUE)
+  found <- data.frame(release = rep(measured$version, lengths(found)), test = as.character(unlist(found)), stringsAsFactors = FALSE)
+  key <- function(d) paste(d$release, d$test)
+  d <- rbind(found, known[!key(known) %in% key(found), names(found)])
+  if (!nrow(d)) return("None.")
+  d <- d[order(earliest_r_number(d$release), d$release), ]
+  why <- known$why[match(key(d), key(known))]
+  sprintf("- R %s, %s: %s.", d$release, d$test, ifelse(is.na(why), "not known before. Look at it", ifelse(key(d) %in% key(found), why, paste("not in this run, though known:", why))))
+}
+
 #' A run, for a look before it is published, as Markdown lines: what must be accepted, R 3.0.0 measured this way, each
 #' change of `points_all` points between two releases, or `points_package` for a package, the tests that fail only with
-#' counters, the tables of all releases and of each package, and the compiled code that was measured again.
+#' counters, those that end too early, the tables of all releases and of each package, and the compiled code that was measured again.
 #'
 #' `run` and `check` are lists as .earliest_r_read() gives them, `published` the rows of R 3.0.0's shard, and `was` those of
 #' the shard of these releases before this run. The attribute fault says why the run must not be published.
@@ -152,14 +166,15 @@ earliest_r_compare <- function(run, check = NULL, published = NULL, was = NULL, 
   }
   md <- c("# R before 3.0.0", "",
           sprintf("%d releases: the share of the lines that R's examples, R's tests and either of them ran. A change is from the next newer release here to this one, in points.", length(shown)), "",
-          if (length(moved)) c("## To accept before they are published", "",
+          if (NROW(moved)) c("## To accept before they are published", "",
                                "The published compiled code of these releases changes by 2 points or more, or at all from R 1.2.0 on:", "",
-                               sprintf("- R %s: %s.", names(moved), moved), "",
-                               sprintf("They are published only with `-f accept_changes=\"%s\"`.", paste(names(moved), collapse = " ")), ""),
+                               sprintf("- R %s: %s.", moved$version, moved$how), "",
+                               sprintf("They are published only with `-f accept_changes=\"%s\"`. It accepts these shares, by tests where nothing is said, and no others.", paste(moved$accept, collapse = " ")), ""),
           if (length(checks)) c("## R 3.0.0 measured this way", "", checks[[2]], checks[[1]]),
           "## Changes to explain", "", "### R code", "", changes(code), "### Compiled code", "", changes(compiled),
           "## What fails only with counters in the R code", "",
           if (nrow(only)) sprintf("- R %s: %s.", only$version, only$failed_with_counters) else "Nothing.", "",
+          "## Tests that ended before their last line, with exit code 0", "", .earliest_r_cut_short(run$measured), "",
           "## All packages together", "", "### R code", "", code[[1]]$table, "", "### Compiled code", "", compiled[[1]]$table, "",
           if (!is.null(was)) .earliest_r_was_and_now(was, rows),
           "## Each package", "",
