@@ -439,11 +439,15 @@ How a release is measured:
   were (`example_pages`) and how many ended well (`example_pages_ok`). R 0.49 to
   0.62.4 run the examples of base's help pages alone.
 - **Tests.** From 2.0.0 on they are R's own and the checks of the recommended
-  packages in its archive, as for R 3.0.0 and later. For the R code they are also the
-  checks of R's own packages, such as those in `src/library/stats/tests`, again as from
-  3.0.0 on. OWNCHECKS Before 2.0.0 the tests are R's own alone. R 0.49 to 0.62 came without tests, and their figures for tests are empty. The
+  packages in its archive, as for R 3.0.0 and later. Before that they are R's own
+  alone. R 0.49 to 0.62 came without tests, and their figures for tests are empty. The
   archive of 0.62 also lacks the two files by which R joins its examples. Those of
   0.62.1 do it for 0.62's own help pages.
+- **The checks of R's own packages**, such as those in `src/library/stats/tests`. From
+  3.0.0 on they are among the tests, for all code. From 2.0.0 to 2.15.3 they are for the
+  R code, and the compiled code is measured without them. They would add 1.5 points
+  to its share by tests in 2.0.0, 0.5 in 2.9.2 and 0.4 in 2.15.3. `line_pct` and
+  `expr_pct`, which are of both kinds of code, have them for the R code alone.
 - **Whose code is whose.** As for the later releases, with the folders that R had
   then: `src/math`, `src/applc`, `src/appl.c` and `src/graphics` go to base as well.
   Up to 0.61.3 R came with the same code in Fortran and in C. Only the C was
@@ -452,10 +456,10 @@ How a release is measured:
   most 0.4 % of a release's, are left out.
 - **Changes to R's source.** `scripts/earliest_r_source.pl` has all of them, each with
   its releases and the reason. They let old code be built and run by gcc 4.3, Perl
-  5.10 and a 64-bit system, or give R more memory, and mend nothing of R itself. So R 0.49 is measured with
-  a PostScript device, in which its examples draw, that never starts. No change
-  adds or takes away a line that gcov counts. If a text to change isn't there just as often
-  as expected, the release stops before the build.
+  5.10 and a 64-bit system, or give R more memory, and mend nothing of R itself. So
+  R 0.49 is measured with a PostScript device, in which its examples draw, that never
+  starts. No change adds or takes away a line that gcov counts. If a text to change isn't
+  there just as often as expected, the release stops before the build.
 - **What stops a run.** For each of the two builds: a release whose R did no more than
   start; a package of which neither examples nor tests ran a line, unless
   `EARLIEST_R_NOT_RUN` in `scripts/config.R` has it with the reason; and a step that its
@@ -473,8 +477,8 @@ How a release is measured:
 All these releases share one shard, `cran-coverage-shard-earliest-r.db`, as a
 release on GitHub holds 1,000 files at most. What the rows were made of is in a file
 per release, `earliest-r-raw-<release>.tar.gz`, with gcov's counts for every line, and
-in its folder `r-code` the same for the R code.
-`earliest-r-summary.md` is the table of all releases. All are on `internal-covr4`.
+in its folder `r-code` the same for the R code. `earliest-r-summary.md` is the table of
+all releases. All are on `internal-covr4`.
 
 ```
 gh workflow run earliest-r.yml
