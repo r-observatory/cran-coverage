@@ -101,22 +101,27 @@ stop_build() {
 # The names that each package has once R is built, and the counters in the function of that name: covr counts the functions
 # that are there then, and not those that only the build used. Written for the oldest R too.
 functions_there() {
+  # R 0.49 doesn't build its packages eda and mva.
+  if before 0.50; then echo base > /tmp/packages; else cp /w/packages.txt /tmp/packages; fi
   cat > /tmp/names.R <<'EOF'
-for (p in scan("/w/packages.txt", what = "")) {
+for (p in scan("/tmp/packages", what = "")) {
   space <- FALSE
-  if (p == "base") at <- ls(pos = length(search()), all.names = TRUE)
+  if (p == "base") pos <- length(search())
   else {
     library(p, character.only = TRUE)
     space <- exists("asNamespace") && exists("getNamespace")
-    if (space) at <- ls(asNamespace(p), all.names = TRUE)
-    else at <- ls(pos = 2, all.names = TRUE)
+    pos <- match(paste("package:", p, sep = ""), search())
+    if (is.na(pos)) pos <- match(paste("library:", p, sep = ""), search())
   }
-  cat(paste("@@NAME", p, at), file = "/tmp/names", sep = "\n", append = TRUE)
-  for (n in at) {
-    if (space) f <- get(n, envir = asNamespace(p))
-    else if (p == "base") f <- get(n, pos = length(search()))
-    else f <- get(n, pos = 2)
-    if (is.function(f) && !is.null(body(f))) cat(paste("@@NAME", p, n), deparse(body(f)), file = "/tmp/names", sep = "\n", append = TRUE)
+  if (space || !is.na(pos)) {
+    if (space) at <- ls(asNamespace(p), all.names = TRUE)
+    else at <- ls(pos = pos, all.names = TRUE)
+    cat(paste("@@NAME", p, at), file = "/tmp/names", sep = "\n", append = TRUE)
+    for (n in at) {
+      if (space) f <- get(n, envir = asNamespace(p))
+      else f <- get(n, pos = pos)
+      if (is.function(f) && !is.null(body(f))) cat(paste("@@NAME", p, n), deparse(body(f)), file = "/tmp/names", sep = "\n", append = TRUE)
+    }
   }
 }
 cat("all names\n")
