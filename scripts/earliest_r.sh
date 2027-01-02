@@ -136,7 +136,8 @@ EOF
     END { print "$_\t@{$of{$_}}\n" for sort keys %of }' /tmp/names > $O/names.tsv
   echo "names: $(cut -f1 $O/names.tsv | sort | uniq -c | tr -s ' \n' ' ') of $(grep -c '^all names' $O/names.log) packages"
   # A test of R 2.8.0 and later knows all primitives by name.
-  if [ -f $B/tests/primitives.R ]; then sed -i 's/^ff <- ls("package:base", all.names=TRUE)$/ff <- setdiff(ls("package:base", all.names=TRUE), ".COUNT")/' $B/tests/primitives.R; fi
+  if [ -f $B/tests/primitives.R ]; then sed -i -e 's/^ff <- ls("package:base", all.names=TRUE)$/ff <- setdiff(ls("package:base", all.names=TRUE), ".COUNT")/' \
+    -e 's/^ff4 <- names(methods:::.BasicFunsList)$/ff4 <- setdiff(names(methods:::.BasicFunsList), ".COUNT")/' $B/tests/primitives.R; fi
 }
 
 build() {
