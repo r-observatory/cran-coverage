@@ -206,7 +206,7 @@ earliest_r_rows <- function(dir, release) {
       expr_total = r$expr_total, expr_covered = r$expr_covered, expr_missed = r$expr_total - r$expr_covered,
       compiled_line_pct = if (has_tests) pct(sum(tested), length(tested)) else NA_real_,
       compiled_lines_total = length(examples),
-      compiled_lines_covered = if (has_tests || !any(of)) sum(tested) else NA_integer_,
+      compiled_lines_covered = if (has_tests) sum(tested) else NA_integer_,
       compiled_examples_covered = sum(examples), compiled_examples_pct = pct(sum(examples), length(examples)),
       compiled_either_covered = sum(either), compiled_either_pct = pct(sum(either), length(either)),
       lines_examples_covered = r$examples_covered, lines_either_covered = r$either_covered,
@@ -441,7 +441,7 @@ earliest_r_gaps <- function(tables) {
   tests <- earliest_r_number(rows$version) >= "0.62.1"
   compiled <- !rows$compiled_lines_total %in% 0L
   needed <- list(
-    compiled_lines_total = TRUE, compiled_examples_covered = TRUE, compiled_either_covered = TRUE, compiled_lines_covered = tests | !compiled,
+    compiled_lines_total = TRUE, compiled_examples_covered = TRUE, compiled_either_covered = TRUE, compiled_lines_covered = tests,
     compiled_examples_pct = compiled, compiled_either_pct = compiled, compiled_line_pct = compiled & tests, gcov_version = TRUE, locale = TRUE,
     lines_total = TRUE, lines_examples_covered = TRUE, lines_either_covered = TRUE, coverage_examples_pct = TRUE, lines_covered = tests, line_pct = tests,
     coverage_tests_pct = tests, expr_total = TRUE, expr_covered = tests, expr_pct = tests)

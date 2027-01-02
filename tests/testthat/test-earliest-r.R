@@ -264,10 +264,11 @@ test_that("a release that has no tests has no figure for them, and either is the
   expect_identical(list(row$lines_total, row$expr_total, row$coverage_examples_pct), list(40L, 50L, 50))
   expect_identical(list(row$lines_examples_covered, row$lines_either_covered), list(20L, 20L))
   expect_null(earliest_r_rows(dir, "0.61.3")$file)
-  # stepfun never had compiled code.
+  # stepfun never had compiled code: none of no lines. What no test ran stays empty here too, since who reads the rows
+  # takes a release with a count for one that has tests.
   r_code_kept(dir, list(base = c(1, 20, 30), stepfun = c(0, 3, 0)))
   stepfun <- earliest_r_rows(dir, "0.61.3")$summary[2, ]
-  expect_identical(unlist(stepfun[c("compiled_lines_total", "compiled_lines_covered", "compiled_examples_covered", "compiled_either_covered")], use.names = FALSE), rep(0L, 4))
+  expect_identical(unlist(stepfun[c("compiled_lines_total", "compiled_lines_covered", "compiled_examples_covered", "compiled_either_covered")], use.names = FALSE), c(0L, NA, 0L, 0L))
 })
 
 faults_of <- function(dir, release = "1.3.1") earliest_r_faults(earliest_r_rows(dir, release), release)
@@ -536,11 +537,13 @@ test_that("rows that lack a part of their figures don't reach the shard, whateve
   two <- function(d) rbind(d, transform(d, package = "tools"))
   refused("has other counts of the R code of tools 1.0 in earliest_r_code", two, edit = "DELETE FROM earliest_r_code WHERE package = 'tools'")
   refused("has other counts of the R code of base 1.0 in earliest_r_code", edit = "UPDATE earliest_r_code SET either_covered = 29")
-  expect_identical(earliest_r_merge(earliest_r_run_db("0.62", empty(tests), run = "8"), shard), "0.62")
   # A package without any compiled code has no share of it, and one without lines of R code none of these.
   none <- function(d) rbind(d, transform(d, package = "stats4", compiled_lines_total = 0L, compiled_lines_covered = 0L, compiled_examples_covered = 0L, compiled_either_covered = 0L,
                                          compiled_line_pct = NA, compiled_examples_pct = NA, compiled_either_pct = NA))
+  refused("has nothing in compiled_lines_covered of stats4 1.0", function(d) { d <- none(d); d$compiled_lines_covered[2] <- NA; d })
+  expect_identical(earliest_r_merge(earliest_r_run_db("0.62", empty(tests), run = "8"), shard), "0.62")
   expect_identical(earliest_r_merge(earliest_r_run_db("1.0", none, run = "8"), shard), "1.0")
+  expect_identical(earliest_r_merge(earliest_r_run_db("0.62", function(d) empty(tests)(none(d)), run = "9"), shard), "0.62")
 })
 
 test_that("the rows of files and functions that a release no longer has go with its old rows", {
