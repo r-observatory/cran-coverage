@@ -1,15 +1,21 @@
 #!/bin/bash
 # The steps that measure one of the earliest releases of R, run inside Debian 5 by .github/workflows/earliest-r.yml:
-#   earliest_r.sh build | examples | tests | recommended
+#   earliest_r.sh build | examples | tests | recommended | packages
 # /w holds scripts/, src/, which is R's unpacked source and the place it is built in, and out/, which takes what is
 # kept. R_VERSION is the release. This leaves in out/:
 #   gcov-<run>.txt.gz  gcov's counts after the run: start (R starts, calculates once and ends), examples, tests, and
 #                      recommended (the tests and the checks of R's recommended packages together)
+#   counts-<run>       with R_CODE=1, in place of gcov's: the numbers of the counters that scripts/r_code.R has put into R's
+#                      own R code, after the same runs, and after packages (recommended and the checks of R's own packages
+#                      together). R is then built without gcov.
+#   names.tsv          with R_CODE=1, what each package has once R is built: package, name, for a function the numbers of the
+#                      counters in it, and how many lines its code has, 0 for one that only hands on to a method
 #   facts.tsv          what scripts/earliest_r.R needs besides: a kind, a name and a value on each line
 #   steps.tsv          each step's name, seconds and exit code
 #   failed/, *.log     the output of what failed, and the logs
 # The programs are of 2009: bash 3.2, and no timeout.
 set -u
+R_CODE=${R_CODE:-}
 V=$R_VERSION; B=/w/src; O=/w/out
 IFS=. read -r a b c <<< "${V%%-*}"; N=$((a * 10000 + b * 100 + ${c:-0}))
 # before <release>: is R_VERSION older than that one?
@@ -46,6 +52,7 @@ timed() {
 # the lines that hold code, the count and the line's number.
 count() {
   local start=$SECONDS g d
+  if [ -n "$R_CODE" ]; then cp /w/counts/now "$O/counts-$1"; return; fi
   find $B -name '*.gcno' | grep -v -e conftest -e /standalone/ -e /Recommended/ -e "^$B/tests/" | sort > /tmp/objects
   while read -r g; do
     d=${g%/*}
@@ -56,7 +63,13 @@ count() {
   echo "gcov-$1 $((SECONDS - start)) 0" | tee -a $O/steps.tsv
   echo "$(wc -l < /tmp/objects) objects, $(find $B -name '*.gcda' | wc -l) with counts"
 }
-forget() { find $B -name '*.gcda' -print0 | xargs -0 rm -f; }
+forget() {
+  if [ -n "$R_CODE" ]; then
+    dd if=/dev/zero of=/w/counts/now bs="$(stat -c %s /w/counts/now)" count=1 conv=notrunc 2> /dev/null
+  else
+    find $B -name '*.gcda' -print0 | xargs -0 rm -f
+  fi
+}
 why() { LC_ALL=C grep -a -m1 -A2 -E '^Error|Execution halted|[Ss]egfault|Alarm clock' "$1" | tr '\n\t' '  ' | cut -c1-260; }
 # The line that begins a help page in the files that R makes of its examples.
 page='^### \* [^<]|^##+--- >>>'
@@ -90,6 +103,60 @@ stop_build() {
   stop "$1"
 }
 
+# The names that each package has once R is built, and the counters in the function of that name: covr counts the functions
+# that are there then, and not those that only the build used. Written for the oldest R too.
+functions_there() {
+  local p
+  cat > /tmp/names.R <<'EOF'
+for (p in scan("/tmp/package", what = "")) {
+  space <- FALSE
+  if (p == "base") pos <- length(search())
+  else {
+    library(p, character.only = TRUE)
+    if (exists("loadedNamespaces")) space <- !is.na(match(p, loadedNamespaces()))
+    pos <- match(paste("package:", p, sep = ""), search())
+    if (is.na(pos)) pos <- match(paste("library:", p, sep = ""), search())
+  }
+  if (space || !is.na(pos)) {
+    if (space) at <- ls(asNamespace(p), all.names = TRUE)
+    else at <- ls(pos = pos, all.names = TRUE)
+    cat(paste("@@NAME", p, at), file = "/tmp/names", sep = "\n", append = TRUE)
+    for (n in at) {
+      if (space) f <- get(n, envir = asNamespace(p))
+      else f <- get(n, pos = pos)
+      if (is.function(f) && !is.null(body(f))) cat(paste("@@NAME", p, n), deparse(body(f)), file = "/tmp/names", sep = "\n", append = TRUE)
+    }
+  }
+}
+cat("all names\n")
+EOF
+  rm -f /tmp/names
+  while read -r p; do
+    # R 0.49 doesn't build its packages eda and mva.
+    if before 0.50 && [ "$p" != base ]; then continue; fi
+    echo "$p" > /tmp/package
+    limit 300 bash -c "$B/bin/R $quiet < /tmp/names.R"
+  done < /w/packages.txt > $O/names.log 2>&1
+  perl -ne 'chomp; if (/^\@\@NAME (\S+) (.*)/) { $n = "$1\t$2"; $of{$n} ||= []; next } $lines{$n}++; $on{$n} = 1 if /\b(standardGeneric|UseMethod)\(/;
+    push @{$of{$n}}, $1 while /\.COUNT\(([0-9.e+]+)\)/g; END { print "$_\t@{$of{$_}}\t", $on{$_} ? 0 : $lines{$_} || 0, "\n" for sort keys %of }' /tmp/names > $O/names.tsv
+  echo "names: $(cut -f1 $O/names.tsv | sort | uniq -c | tr -s ' \n' ' ') of $(grep -c '^all names' $O/names.log) packages"
+}
+
+# Two of R's tests look at R's own functions, and stop at one with a counter or at .COUNT itself. They now leave these out.
+tests_know_counters() {
+  local f=$B/tests/primitives.R c=$B/src/library/compiler/tests/basics.R
+  # From 2.5.0 on: all primitives, by name.
+  if [ -f $f ]; then
+    perl -pi -e 's/^ff <- \K(ls\("package:base", all.names=TRUE\))$/setdiff($1, ".COUNT")/; s/^ff4 <- \K(names\(methods:::?[.]BasicFunsList\))$/setdiff($1, ".COUNT")/' $f
+    if [ "$(grep -c '^ff4* <- setdiff(.*".COUNT")$' $f)" != 2 ]; then stop "tests/primitives.R is not as expected"; fi
+  fi
+  # 2.13.0 to 2.15.3: functions of stats that do no more than call C.
+  if [ -f $c ] && before 3.0.0; then
+    perl -pi -e 's/^ *compiler:::is\.simpleInternal\(\Kget\(f, "package:stats"\)(?=\)+$)/local({ g <- get(f, "package:stats"); if (identical(body(g)[[2]][[1]], as.name(".COUNT"))) body(g) <- body(g)[-2]; g })/' $c
+    if ! grep -q 'body(g)\[-2\]' $c; then stop "compiler's basics.R is not as expected"; fi
+  fi
+}
+
 build() {
   local f n s inline opt='' jobs='' flags='-O0 -w -D_Xconst=const' alarm
   mkdir -p $O/failed; : > $O/facts.tsv; : > $O/steps.tsv
@@ -119,7 +186,7 @@ build() {
   ln -sf gcc /usr/local/bin/cc; ln -sf g++ /usr/local/bin/c++
   # R before 0.65 links its packages with ld and no -shared on a system that it doesn't know, and they don't load.
   if before 0.65; then
-    printf '#!/bin/bash\nPATH=/usr/bin:/bin exec /usr/bin/gcc -shared --coverage -fPIC "$@"\n' > /usr/local/bin/ld; chmod +x /usr/local/bin/ld
+    printf '#!/bin/bash\nPATH=/usr/bin:/bin exec /usr/bin/gcc -shared %s -fPIC "$@"\n' "$([ -n "$R_CODE" ] || echo --coverage)" > /usr/local/bin/ld; chmod +x /usr/local/bin/ld
   fi
   # R before 1.2.0 asks perl -v for its version and knows only the text of Perl up to 5.005. Without Perl it makes no examples.
   if before 1.2.0; then
@@ -149,7 +216,7 @@ build() {
 
   echo "configure$opt"
   timed configure 900 $O/configure.log ./configure $opt || { tail -n 30 $O/configure.log; stop "configure failed"; }
-  touch /tmp/with-gcov
+  if [ -z "$R_CODE" ]; then touch /tmp/with-gcov; fi
   # The makefiles of that time are not all made for several jobs. What such a make could not do is then done by one.
   timed make 2400 $O/make.log make $jobs || { [ -n "$jobs" ] && timed make-again 1200 $O/make.log make; } || stop_build "make failed"
 
@@ -162,6 +229,7 @@ build() {
   if [ -z "$jobs" ] && LC_ALL=C grep -a -q '[*][*][*] \[.*[.]s\{0,1\}o\]' $O/make.log; then stop_build "a part of it was not compiled"; fi
   fact system version "$(sed -n 's/^This is R \([^ ]*\) \([^ ]*\).*/\1.\2/p' $O/start.log)"
   count start
+  if [ -n "$R_CODE" ]; then functions_there; tests_know_counters; fi
   # Each R that a check starts is ended after a time, 15 minutes or 2, so that one that hangs costs no more than itself.
   if before 2.0.0; then alarm=120; else alarm=900; fi
   for f in bin/exec/R bin/R.bin bin/R.binary; do
@@ -280,4 +348,16 @@ recommended() {
   count recommended
 }
 
-case $1 in build|examples|tests|recommended) "$1" ;; *) stop "no step $1" ;; esac
+# With R_CODE=1, the checks of R's own packages, without their examples, on top of the rest, as base-r.yml runs them for R
+# 3.0.0 and later. They run much of tools.
+packages() {
+  local log=$O/packages.log p no='--install=skip --no-examples'
+  if before 2.0.0; then echo "not for R before 2.0.0"; return; fi
+  export TEST_MC_CORES=4 R_RD4PDF=times,hyper
+  if $B/bin/R CMD check --help | grep -q -e --no-manual; then no="$no --no-manual"; else no="$no --no-latex"; fi
+  mkdir -p /w/packages && cd /w/packages || exit 1
+  while read -r p; do timed "check-$p" 1200 $log $B/bin/R CMD check $no "$B/src/library/$p"; done < /w/packages.txt
+  count packages
+}
+
+case $1 in build|examples|tests|recommended|packages) "$1" ;; *) stop "no step $1" ;; esac
