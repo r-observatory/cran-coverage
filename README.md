@@ -418,7 +418,7 @@ How the R code is counted:
   counter. In 2.13.0 to 2.15.3 compiler's `basics.R` compares functions of stats with
   their compiled form, and is given them without counters. No line is left out for it.
   The summary names every other test that fails in the build with counters alone, such as
-  `primitive-funs.R` up to 2.0.0. It runs to its end, and prints the counter's name too.
+  `primitive-funs.R` up to 2.3.1. It runs to its end, and prints the counter's name too.
 
 How a release is measured:
 
