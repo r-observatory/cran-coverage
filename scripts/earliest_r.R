@@ -154,7 +154,7 @@ earliest_r_failed <- function(facts, steps = NULL) {
 #'
 #' The folder r-code has the R code's. covr's share of a package's lines is of both kinds of code together, so this one is
 #' too: R code as covr counts it, and the lines of compiled code that it takes into a share. A package without compiled
-#' code has nothing in the columns of it, and a release without tests nothing of what its tests ran.
+#' code has 0 lines of it, as from 3.0.0 on, and a release without tests has nothing of what its tests ran.
 earliest_r_rows <- function(dir, release) {
   lines <- earliest_r_lines(dir, release)
   facts <- earliest_r_facts(dir)
@@ -176,13 +176,12 @@ earliest_r_rows <- function(dir, release) {
   pct <- function(covered, total) if (total > 0L) round(100 * covered / total, 4) else NA_real_
   rows <- lapply(sort(unique(c(lines$package, code$packages$package))), function(p) {
     of <- lines$package == p
-    compiled <- any(of)
     examples <- lines$examples[of]
     tested <- tests[of]
     either <- if (has_tests) examples | tested else examples
     r <- code$packages[match(p, code$packages$package), ]
     # A package with compiled code alone.
-    if (is.na(r$package)) r[c("lines_total", "examples_covered", "expr_total", if (has_tests) c("tests_covered", "expr_covered"))] <- 0L
+    if (is.na(r$package)) r[c("lines_total", "examples_covered", "either_covered", "expr_total", if (has_tests) c("tests_covered", "expr_covered"))] <- 0L
     share <- function(covered, run) pct(covered + sum(run & in_share[of]), r$lines_total + sum(in_share[of]))
     failed <- function(facts) c(examples = any(facts$kind == "examples" & facts$name == p & grepl("^stopped", facts$value)),
                                 tests = any(facts$kind == "own-failed" & facts$name == p))
@@ -190,8 +189,6 @@ earliest_r_rows <- function(dir, release) {
     counted <- failed(code$facts)
     any_failed <- plain | counted
     pages <- as.integer(strsplit(fact("pages", p), " of ", fixed = TRUE)[[1]])
-    if_compiled <- function(x) if (compiled) x else x[NA_integer_]
-    if_tested <- function(x) if (has_tests) x else x[NA_integer_]
     data.frame(
       package = p, version = release, catalogue = "r", r_version = release, covr_version = NA_character_,
       gcov_version = fact("system", "gcov"), locale = fact("system", "locale"), seed = NA_integer_,
@@ -200,10 +197,11 @@ earliest_r_rows <- function(dir, release) {
       lines_total = r$lines_total, lines_covered = r$tests_covered, lines_missed = r$lines_total - r$tests_covered,
       expr_total = r$expr_total, expr_covered = r$expr_covered, expr_missed = r$expr_total - r$expr_covered,
       compiled_line_pct = if (has_tests) pct(sum(tested), length(tested)) else NA_real_,
-      compiled_lines_total = if_compiled(length(examples)),
-      compiled_lines_covered = if_compiled(if_tested(sum(tested))),
-      compiled_examples_covered = if_compiled(sum(examples)), compiled_examples_pct = pct(sum(examples), length(examples)),
-      compiled_either_covered = if_compiled(sum(either)), compiled_either_pct = pct(sum(either), length(either)),
+      compiled_lines_total = length(examples),
+      compiled_lines_covered = if (has_tests || !any(of)) sum(tested) else NA_integer_,
+      compiled_examples_covered = sum(examples), compiled_examples_pct = pct(sum(examples), length(examples)),
+      compiled_either_covered = sum(either), compiled_either_pct = pct(sum(either), length(either)),
+      lines_examples_covered = r$examples_covered, lines_either_covered = r$either_covered,
       example_pages = pages[2], example_pages_ok = pages[1],
       coverage_tests_pct = if (has_tests) share(r$tests_covered, tested) else NA_real_,
       coverage_examples_pct = share(r$examples_covered, examples), coverage_vignettes_pct = NA_real_, functions_not_measured = NA_integer_,
@@ -289,11 +287,10 @@ earliest_r_join <- function(compiled, code, path) {
 #' Makes one database of the rows of every release in `releases` that `run`, a run's number, measured, `out`/earliest-r.db,
 #' and one of R 3.0.0's, the check, `out`/check-3.0.0.db. Beside the rows, the table earliest_r_measured says for each
 #' release which run measured it, in which image, which tests failed, and which of them only with counters in R's own code.
-#' The table earliest_r_code has the counts of the R code by package, with what either of the examples and the tests ran,
-#' for which coverage_summary has no column, and by_covr covr's own counts of R 3.0.0. The merge into the public database
-#' leaves these out. `parts` holds the releases' files earliest-r-raw-<release>.tar.gz, of the compiled code, and
-#' earliest-r-code-<release>.tar.gz, of the R code, and `out` gets one of both. Gives why the run must not be published, or
-#' nothing.
+#' The table earliest_r_code has the counts of the R code by package, for the summary, and by_covr covr's own counts of R
+#' 3.0.0. The merge into the public database leaves these out. `parts` holds the releases' files
+#' earliest-r-raw-<release>.tar.gz, of the compiled code, and earliest-r-code-<release>.tar.gz, of the R code, and `out` gets
+#' one of both. Gives why the run must not be published, or nothing.
 earliest_r_collect <- function(releases, parts, out, run) {
   dir.create(out, showWarnings = FALSE, recursive = TRUE)
   files <- file.path(out, c("earliest-r.db", sprintf("check-%s.db", EARLIEST_R_CHECK)))

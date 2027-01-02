@@ -162,7 +162,7 @@ test_that("a row has R's columns, with covr's shares of both kinds of code, and 
                 locale = "C", covr_status = "ok", tests_passed = TRUE, fail_reason = NA_character_, attempts = 1L, run_seconds = 200,
                 lines_total = 40L, lines_covered = 30L, lines_missed = 10L, expr_total = 50L, expr_covered = 35L, expr_missed = 15L,
                 compiled_lines_total = 10L, compiled_lines_covered = 6L, compiled_line_pct = 60, compiled_examples_covered = 5L, compiled_examples_pct = 50,
-                compiled_either_covered = 6L, compiled_either_pct = 60,
+                compiled_either_covered = 6L, compiled_either_pct = 60, lines_examples_covered = 20L, lines_either_covered = 30L,
                 # 30 of 40 and 5 of 8, 35 of 50 and 6 of 10, and 20 of 40 and 4 of 8.
                 line_pct = round(100 * 35 / 48, 4), coverage_tests_pct = round(100 * 35 / 48, 4), expr_pct = round(100 * 41 / 60, 4), coverage_examples_pct = 50)
   expect_identical(as.list(row[names(known)]), known)
@@ -174,7 +174,7 @@ test_that("a row has R's columns, with covr's shares of both kinds of code, and 
   run <- fake_base_r(withr::local_tempdir(), r = r, tests = "f(1)", examples = "f(1)", compiled = list("src/main/eval.c" = list(examples = 1, tests = 1)))
   theirs <- base_r_rows(run$examples, run$tests, info = list(packages = setdiff(BASE_R_PACKAGES, "datasets"), excluded = list(), no_srcref = character()),
                         failures = list(examples = character(), tests = character(), general = character()), meta = list(r_version = "4.6.2", run_seconds = 1))
-  expect_setequal(c(names(theirs$summary), "example_pages", "example_pages_ok"), names(row))
+  expect_setequal(c(names(theirs$summary), "example_pages", "example_pages_ok", "lines_examples_covered", "lines_either_covered"), names(row))
   ours <- earliest_r_rows(dir, "1.3.1")
   expect_identical(lapply(ours[c("file", "func")], function(d) sort(names(d))), lapply(theirs[c("file", "func")], function(d) sort(names(d))))
 })
@@ -185,10 +185,18 @@ test_that("a package without compiled code has a row with its R code alone, and 
   x <- earliest_r_rows(dir, "1.9.1")
   expect_identical(x$summary$package, c("mva", "tools"))
   tools <- x$summary[2, ]
-  expect_true(all(is.na(tools[grep("^compiled_", names(tools))])))
+  # As in the rows from 3.0.0 on: no line, and no share.
+  compiled <- grep("^compiled_", names(tools), value = TRUE)
+  none <- as.list(stats::setNames(ifelse(endsWith(compiled, "_pct"), NA, 0), compiled))
+  expect_equal(as.list(tools[compiled]), none)
+  run <- fake_base_r(withr::local_tempdir(), r = list("src/library/tools/R/f.R" = "f <- function(x) x + 1"), tests = "f(1)", examples = "f(1)", compiled = list())
+  theirs <- base_r_rows(run$examples, run$tests, info = list(packages = setdiff(BASE_R_PACKAGES, "datasets"), excluded = list(), no_srcref = character()),
+                        failures = list(examples = character(), tests = character(), general = character()), meta = list(r_version = "4.6.2", run_seconds = 1))$summary
+  expect_equal(as.list(theirs[theirs$package == "tools", compiled]), none)
   expect_identical(c(tools$lines_total, tools$lines_covered, tools$line_pct, tools$coverage_examples_pct), c(40, 30, 75, 50))
   mva <- x$summary[1, ]
-  expect_identical(unlist(mva[c("lines_total", "lines_covered", "expr_total", "compiled_lines_total")], use.names = FALSE), c(0L, 0L, 0L, 2L))
+  expect_identical(unlist(mva[c("lines_total", "lines_covered", "lines_examples_covered", "lines_either_covered", "expr_total", "compiled_lines_total")], use.names = FALSE),
+                   c(0L, 0L, 0L, 0L, 0L, 2L))
   expect_identical(c(mva$line_pct, mva$compiled_line_pct), c(50, 50))
   # Files and functions are of the R code alone.
   expect_equal(x$file, data.frame(package = "tools", version = "1.9.1", file = "R/a.R", lines_covered = 30L, lines_total = 40L, coverage_pct = 75))
@@ -237,7 +245,12 @@ test_that("a release that has no tests has no figure for them, and either is the
   expect_identical(list(row$compiled_lines_total, row$compiled_either_covered, row$compiled_either_pct), list(2L, 1L, 50))
   expect_true(all(is.na(row[c("line_pct", "expr_pct", "lines_covered", "lines_missed", "expr_covered", "expr_missed", "coverage_tests_pct")])))
   expect_identical(list(row$lines_total, row$expr_total, row$coverage_examples_pct), list(40L, 50L, 50))
+  expect_identical(list(row$lines_examples_covered, row$lines_either_covered), list(20L, 20L))
   expect_null(earliest_r_rows(dir, "0.61.3")$file)
+  # stepfun never had compiled code.
+  r_code_kept(dir, list(base = c(1, 20, 30), stepfun = c(0, 3, 0)))
+  stepfun <- earliest_r_rows(dir, "0.61.3")$summary[2, ]
+  expect_identical(unlist(stepfun[c("compiled_lines_total", "compiled_lines_covered", "compiled_examples_covered", "compiled_either_covered")], use.names = FALSE), rep(0L, 4))
 })
 
 faults_of <- function(dir, release = "1.3.1") earliest_r_faults(earliest_r_rows(dir, release), release)
@@ -394,7 +407,8 @@ test_that("a release that the run didn't measure keeps every row, and from 1.2.0
   shard <- earliest_r_run_db(c("1.0", "1.1.1", "1.2", "2.15.3"), code = FALSE)
   before <- lapply(stats::setNames(nm = c("coverage_summary", "earliest_r_measured")), function(t) table_in(shard, t))
   run <- earliest_r_run_db(c("1.1.1", "2.15.3"), function(d) {
-    rbind(d, transform(d[d$version == "2.15.3", ], package = "tools", compiled_lines_total = NA, compiled_lines_covered = NA))
+    rbind(d, transform(d[d$version == "2.15.3", ], package = "tools", compiled_lines_total = 0L, compiled_lines_covered = 0L, compiled_examples_covered = 0L,
+                       compiled_either_covered = 0L))
   }, run = "8")
   earliest_r_merge(run, shard)
   after <- table_in(shard, "coverage_summary")
@@ -500,7 +514,7 @@ test_that("a run's results become one set of rows, with the check's apart, and i
   expect_identical(table_in(file.path(out, "earliest-r.db"), "coverage_function")$label, c("f", "g"))
   expect_identical(as.list(table_in(file.path(out, "earliest-r.db"), "earliest_r_measured")),
                    list(version = "1.3.1", run = "77", image_sha256 = "abc", failed_tests = "lm, check of foreign", failed_with_counters = "primitive-funs, x.R of base"))
-  # What either of them ran, which the rows have no column for, and covr's counts of R 3.0.0.
+  # The counts of the R code for the summary, and covr's own of R 3.0.0.
   expect_identical(as.list(table_in(file.path(out, "earliest-r.db"), "earliest_r_code")),
                    list(version = "1.3.1", package = "base", lines_total = 40L, examples_covered = 20L, tests_covered = 30L, either_covered = 30L))
   con <- DBI::dbConnect(RSQLite::SQLite(), file.path(out, "check-3.0.0.db"))

@@ -201,9 +201,10 @@ test_that("the merge empties the counts of compiled code that covr 3 did not cou
   expect_equal(got(), want)
 })
 
-# What only R's own packages have: how much of their compiled code R's examples ran.
+# What only R's own packages have: how much of their compiled code and of their R code R's examples ran.
 .r_columns <- c(compiled_examples_covered = "INTEGER", compiled_examples_pct = "REAL", compiled_either_covered = "INTEGER",
-                compiled_either_pct = "REAL", example_pages = "INTEGER", example_pages_ok = "INTEGER")
+                compiled_either_pct = "REAL", example_pages = "INTEGER", example_pages_ok = "INTEGER",
+                lines_examples_covered = "INTEGER", lines_either_covered = "INTEGER")
 
 #' The types of those columns in the coverage_summary at `path`, by name.
 r_columns_of <- function(path) {
@@ -220,7 +221,7 @@ db_before <- function(df, envir = parent.frame()) {
   path
 }
 
-test_that("a new table has the columns of R's compiled code, and they are empty for a CRAN package", {
+test_that("a new table has the columns of R's own packages, and they are empty for a CRAN package", {
   path <- shard_with(data.frame(package = "aa", version = "1.0", line_pct = 50))
   expect_identical(r_columns_of(path), .r_columns)
   expect_true(all(is.na(from_db(path, "SELECT * FROM coverage_summary")[names(.r_columns)])))
@@ -231,7 +232,7 @@ test_that("a public database and shards from before those columns go on, with th
   stats <- function(version) data.frame(package = "stats", version = version, line_pct = 70, compiled_lines_total = 10L, catalogue = "r")
   out <- db_before(rbind(cran, stats("4.5.3")))
   given <- data.frame(stats("4.6.2"), compiled_examples_covered = 6L, compiled_examples_pct = 60, compiled_either_covered = 9L,
-                      compiled_either_pct = 90, example_pages = 3L, example_pages_ok = 2L)
+                      compiled_either_pct = 90, example_pages = 3L, example_pages_ok = 2L, lines_examples_covered = 4L, lines_either_covered = 7L)
   expect_identical(merge_shards(c(db_before(stats("4.5.2")), shard_with(given)), out), 4L)
   expect_identical(r_columns_of(out), .r_columns)
   got <- from_db(out, "SELECT * FROM coverage_summary ORDER BY package, version")

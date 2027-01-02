@@ -22,14 +22,14 @@ kept_run <- function(version = "4.5.3", compiled = list("src/main/eval.c" = list
   db <- file.path(root, "shard.db")
   con <- DBI::dbConnect(RSQLite::SQLite(), db)
   on.exit(DBI::dbDisconnect(con))
-  before <- rows$summary[setdiff(names(rows$summary), names(R_COMPILED_COLUMNS))]
+  before <- rows$summary[setdiff(names(rows$summary), names(R_OWN_COLUMNS))]
   DBI::dbWriteTable(con, "coverage_summary", .coerce_logicals(change(before)))
   for (child in c("file", "func")) {
     DBI::dbWriteTable(con, c(file = "coverage_file", func = "coverage_function")[[child]], rows[[child]])
   }
   list(raw = raw, db = db, rows = rows$summary)
 }
-.filled <- names(R_COMPILED_COLUMNS)[1:4]
+.filled <- names(R_OWN_COLUMNS)[1:4]
 .table <- function(db, name = "coverage_summary") from_db(db, sprintf("SELECT * FROM %s", name))
 
 test_that("what a run kept gives the figures that base_r_rows() gives, for a shard made before them", {

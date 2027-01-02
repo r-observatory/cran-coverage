@@ -90,12 +90,13 @@ The keys are what a row stands for; the three `coverage_` tables declare none.
   package and its current version.
 - Rows with `catalogue` set to `r` are R's own packages, once per release of R. Leave
   them out when you count CRAN.
-- Six columns are for R's own packages only, and NULL for CRAN's.
+- Eight columns are for R's own packages only, and NULL for CRAN's.
   `compiled_examples_covered` and `compiled_examples_pct` say how much of the compiled
   code R's examples ran, `compiled_either_covered` and `compiled_either_pct` how much
   the examples or the tests ran. All are out of `compiled_lines_total`, as
-  `compiled_lines_covered` is, which stays what R's tests ran. `example_pages` and
-  `example_pages_ok` are for releases before 3.0.0 alone.
+  `compiled_lines_covered` is, which stays what R's tests ran. `lines_examples_covered`
+  and `lines_either_covered` say the same of the R code, out of `lines_total`. These
+  two, `example_pages` and `example_pages_ok` are for releases before 3.0.0 alone.
 - `covr_version` is NULL in the rows of R 0.49 to 2.15.3. covr can't run there, and
   counters in R's source counted the R code by covr's rules (see "The earliest releases
   of R" below).
@@ -390,13 +391,12 @@ the name it had then. ctest, eda, lqs, mle, modreg, mva, nls, stepfun and ts are
 names. datasets has no code and no row. The columns are those of R 3.0.0 and later, with
 these differences:
 
-- A package without compiled code, such as stats4 and utils, has empty `compiled_`
-  columns.
 - `functions_not_measured` is empty.
 - R 0.49 to 0.62 came without tests. Their figures for tests are empty, and they have
   no rows in `coverage_file` and `coverage_function`, which say what tests ran.
-- What R's examples or R's tests ran of the R code has no column, as for the later
-  releases. It is in the run's summary and in the raw files.
+- `lines_examples_covered` and `lines_either_covered` say how much of the R code R's
+  examples ran, and how much the examples or the tests. The later releases have nothing
+  in them.
 
 How the R code is counted:
 
